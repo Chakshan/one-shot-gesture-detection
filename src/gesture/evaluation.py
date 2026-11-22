@@ -2,7 +2,7 @@
 
 Protocol (following the milestone so results are comparable):
 
-- The registered gestures are the held-out classes `HELD_OUT_GESTURES`.
+- The registered gestures are the classes held out from encoder training (`EvalSettings.gestures`).
 - For each subject, each of their four videos in turn supplies the demonstrations (each video
   contains exactly one instance of each gesture, except a few videos that lack one), and
   detection runs on the other three videos. Results are pooled over subjects and rotations.
@@ -14,11 +14,11 @@ Two rules about missing hands, shared by all detectors (raw MediaPipe misses the
 frames, unevenly across people: per subject, the hand is found in 60-100% of gesture frames,
 median 91%; the corrected landmarks show it was visible):
 
-- Demo quality: a demo in which the hand was found in fewer than `MIN_DEMO_PRESENCE` of its
+- Demo quality: a demo in which the hand was found in fewer than ``min_demo_presence`` of its
   frames is rejected, as a live system would ask the user to record it again. That gesture is
   still counted: its instances become misses, a conservative stand-in for the re-recording.
 - No hand, no detection: a step can only match if the hand was found in at least
-  `MIN_RECENT_PRESENCE` of the last `RECENT_WINDOW_S` seconds.
+  ``min_recent_presence`` of the last ``recent_window_s`` seconds.
 
 Evidence (DTW, single 1.0x window, threshold tuned on training subjects, test subjects): without
 either rule F1 was 0.51, and 424 of 553 false positives were throw-right firing while the hand
@@ -44,13 +44,37 @@ import numpy as np
 from gesture.config import DATA_DIR, FPS
 from gesture.data.recording import CLASS_CODES, Recording, Source, list_videos, load_recording
 
-HELD_OUT_GESTURES = ("TUP", "TDN", "TLT", "TRT", "OP2")
-SCORE_STRIDE = 2  # score every 2nd frame (15 Hz), as in the milestone
-PERSISTENCE_S = 0.2  # a gesture must stay matched this long before it fires
-GRACE_S = 0.5  # a detection may come this long after the gesture's end and still count
-MIN_DEMO_PRESENCE = 0.7  # demos with a hand in fewer of their frames are rejected
-MIN_RECENT_PRESENCE = 0.5  # a step can only match if this share of the last RECENT_WINDOW_S had a hand
-RECENT_WINDOW_S = 1.0
+@dataclass(frozen=True)
+class EvalSettings:
+    """How an evaluation is run and scored (see the module docstring for the protocol and evidence).
+
+    Attributes:
+        gestures: The registered gestures: the classes held out from encoder training.
+        score_stride: Score every this many frames (2 = 15 Hz, as in the milestone).
+        persistence_s: A gesture must stay matched this long before it fires.
+        grace_s: A detection may come this long after the gesture's end and still count.
+        min_demo_presence: Demos with a hand in fewer of their frames are rejected.
+        min_recent_presence: A step can only match if this share of the last ``recent_window_s``
+            had a hand.
+        recent_window_s: Window for ``min_recent_presence``.
+    """
+
+    gestures: tuple[str, ...] = ("TUP", "TDN", "TLT", "TRT", "OP2")
+    score_stride: int = 2
+    persistence_s: float = 0.2
+    grace_s: float = 0.5
+    min_demo_presence: float = 0.7
+    min_recent_presence: float = 0.5
+    recent_window_s: float = 1.0
+
+    @property
+    def persistence_steps(self) -> int:
+        return round(self.persistence_s * FPS / self.score_stride)
+
+    @property
+    def grace_frames(self) -> int:
+        return round(self.grace_s * FPS)
+
 
 Demo = tuple[Recording, int, int]
 """One demonstration: a Recording and the ``[start, end)`` frames of the demonstrated gesture."""
@@ -93,9 +117,10 @@ class ScoredStream:
         distances: ``[T', K]`` detector output.
         instances: int ``[M, 3]`` rows ``(column, start, end)``: the stream's instances of the
             gestures in ``gestures``.
-        recent_presence: ``[T']`` share of frames with a hand in the `RECENT_WINDOW_S` before
+        recent_presence: ``[T']`` share of frames with a hand in the ``recent_window_s`` before
             each end.
         num_frames: Length of the stream, for false positives per minute.
+        settings: The settings the stream was scored with; `evaluate` applies the same ones.
     """
 
     video: str
@@ -106,6 +131,7 @@ class ScoredStream:
     instances: np.ndarray
     recent_presence: np.ndarray
     num_frames: int
+    settings: EvalSettings = EvalSettings()
 
 
 @dataclass(frozen=True)
@@ -207,7 +233,7 @@ def split_subjects(split: str, data_dir: Path = DATA_DIR) -> list[str]:
 def run_detector(
     detector: Detector,
     subjects: Sequence[str],
-    gestures: Sequence[str] = HELD_OUT_GESTURES,
+    settings: EvalSettings = EvalSettings(),
     source: Source = "raw",
     data_dir: Path = DATA_DIR,
 ) -> list[ScoredStream]:
@@ -215,19 +241,19 @@ def run_detector(
     videos_by_subject: dict[str, list[str]] = {}
     for v in list_videos(data_dir):
         videos_by_subject.setdefault(v.subject, []).append(v.video)
-    class_ids = {code: CLASS_CODES.index(code) for code in gestures}
+    class_ids = {code: CLASS_CODES.index(code) for code in settings.gestures}
     streams = []
     for subject in subjects:
         recs = {video: load_recording(video, source, data_dir) for video in sorted(videos_by_subject[subject])}
         for demo_video, demo_rec in recs.items():
             demos = {}
-            for code in gestures:
+            for code in settings.gestures:
                 rows = demo_rec.segments[demo_rec.segments[:, 0] == class_ids[code]]
                 if len(rows):  # one video has two TUP instances; the first is used
                     demos[code] = (demo_rec, int(rows[0, 1]), int(rows[0, 2]))
             accepted = {
                 code: demo for code, demo in demos.items()
-                if demo[0].present[demo[1] : demo[2]].mean() >= MIN_DEMO_PRESENCE
+                if demo[0].present[demo[1] : demo[2]].mean() >= settings.min_demo_presence
             }
             detector.register(accepted)
             with_demo = tuple(demos)
@@ -236,7 +262,7 @@ def run_detector(
             for video, rec in recs.items():
                 if video == demo_video:
                     continue
-                ends = np.arange(SCORE_STRIDE, rec.num_frames + 1, SCORE_STRIDE)
+                ends = np.arange(settings.score_stride, rec.num_frames + 1, settings.score_stride)
                 scores = np.asarray(detector.score(rec, ends))
                 if scores.shape != (len(ends), len(accepted)) or np.isnan(scores).any():
                     raise ValueError(f"{video}: detector returned {scores.shape} (or NaN), "
@@ -247,13 +273,14 @@ def run_detector(
                     [(column_of[c], s, e) for c, s, e in rec.segments if c in column_of], dtype=np.int64
                 ).reshape(-1, 3)
                 streams.append(ScoredStream(video, demo_video, with_demo, ends, distances, instances,
-                                            recent_presence(rec, ends), rec.num_frames))
+                                            recent_presence(rec, ends, settings.recent_window_s),
+                                            rec.num_frames, settings))
     return streams
 
 
-def recent_presence(rec: Recording, ends: np.ndarray) -> np.ndarray:
-    """Share of frames with a hand in the `RECENT_WINDOW_S` before each end (frames before the video count as no hand)."""
-    span = round(RECENT_WINDOW_S * FPS)
+def recent_presence(rec: Recording, ends: np.ndarray, window_s: float) -> np.ndarray:
+    """Share of frames with a hand in the ``window_s`` before each end (frames before the video count as no hand)."""
+    span = round(window_s * FPS)
     cumulative = np.concatenate([[0], np.cumsum(rec.present)])
     return (cumulative[ends] - cumulative[np.maximum(ends - span, 0)]) / span
 
@@ -266,24 +293,28 @@ def evaluate(
     With ``gesture``, count only that gesture's detections and instances. Detections still come
     from triggering all registered gestures together, and matching only pairs a detection with an
     instance of the same gesture, so per-gesture results add up exactly to the overall ones.
+
+    Uses the settings the streams were scored with; mixing streams scored with different settings
+    is an error.
     """
-    persistence = round(PERSISTENCE_S * FPS / SCORE_STRIDE)
-    grace = round(GRACE_S * FPS)
+    if len({s.settings for s in streams}) > 1:
+        raise ValueError("streams were scored with different EvalSettings")
     tp = fp = fn = 0
     timing: list[int] = []
     frames = 0
     for s in streams:
         taus = np.array([tau[g] if isinstance(tau, Mapping) else tau for g in s.gestures], dtype=np.float64)
-        hand_seen = s.recent_presence >= MIN_RECENT_PRESENCE
+        hand_seen = s.recent_presence >= s.settings.min_recent_presence
         distances = np.where(hand_seen[:, None], s.distances, np.inf)  # no hand, no detection
-        detections, instances = trigger(s.ends, distances, taus, persistence), s.instances
+        detections = trigger(s.ends, distances, taus, s.settings.persistence_steps)
+        instances = s.instances
         if gesture is not None:
             if gesture not in s.gestures:
                 continue
             k = s.gestures.index(gesture)
             detections = [d for d in detections if d.gesture == k]
             instances = instances[instances[:, 0] == k]
-        t, f, m, tm = match(detections, instances, grace)
+        t, f, m, tm = match(detections, instances, s.settings.grace_frames)
         tp, fp, fn = tp + t, fp + f, fn + m
         timing += tm
         frames += s.num_frames

@@ -1,8 +1,8 @@
 """Nearest-template DTW baseline.
 
 Each registered gesture's template is the feature window of its demonstration (`windows` over the
-demo's duration d, capped at `MAX_TEMPLATE_S` so long holds do not delay detection). At every
-scored frame, stream windows of d times each of `SCALES` end at that frame; each is aligned with
+demo's duration d, capped at ``max_template_s`` so long holds do not delay detection). At every
+scored frame, stream windows of d times each of ``scales`` end at that frame; each is aligned with
 the template by dynamic time warping and the smallest distance over scales is the gesture's score.
 Template and stream windows use the same features as the learned encoder, so the comparison
 between the two methods is about the method, not the inputs.
@@ -13,7 +13,7 @@ milestone's DTW reported 0.74 / 0.57 / 0.64 / 0.44.
 
 Design choices:
 
-- One window of the demo's length (`SCALES` = 1.0). Five lengths relative to the demo,
+- One window of the demo's length (``scales`` = 1.0). Five lengths relative to the demo,
   d x {0.5, 0.75, 1, 1.25, 1.5} (2x faster to 1.5x slower), reached the same F1 (0.64; training F1
   0.613 vs 0.618 for one window) at a stricter threshold, while scoring 5x slower: extra lengths
   help true gestures and background alike, and the tuned threshold cancels the gain. One window
@@ -21,7 +21,7 @@ Design choices:
   differ by at most 1.25x for 56% of same-person pairs (39% across people); the band and noisy
   annotated boundaries plausibly cover much of the rest. Lengths are relative to the demo rather
   than fixed seconds so that, if more are added, they cover speed differences evenly.
-- Standard DTW (both ends aligned) with a Sakoe-Chiba band of `BAND` (25% of the window: frame i
+- Standard DTW (both ends aligned) with a Sakoe-Chiba band of ``band`` (25% of the window: frame i
   may only align with frames within 8 of i), which rules out degenerate alignments. Open-begin DTW
   on one long window was considered and rejected as more complex: its stream window would need
   more frames to keep the template's frame rate, and the window-relative movement features would
@@ -41,20 +41,32 @@ test subjects.
 
 import sys
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 import numpy as np
 
 from gesture.config import FPS
 from gesture.data.features import windows
 from gesture.data.recording import Recording
-from gesture.evaluation import HELD_OUT_GESTURES, Demo, evaluate, run_detector, split_subjects
-
-SCALES = (1.0,)  # stream window lengths, as multiples of the demo's duration
-BAND = 0.25
-MAX_TEMPLATE_S = 3.0
+from gesture.evaluation import Demo, EvalSettings, evaluate, run_detector, split_subjects
 
 
-def dtw_distance(x: np.ndarray, y: np.ndarray, band: float = BAND) -> np.ndarray:
+@dataclass(frozen=True)
+class DTWSettings:
+    """DTW baseline settings (rationale in the module docstring).
+
+    Attributes:
+        scales: Stream window lengths, as multiples of the demo's duration.
+        band: Sakoe-Chiba half-width as a fraction of the window length.
+        max_template_s: Demos longer than this are cut to their last ``max_template_s`` seconds.
+    """
+
+    scales: tuple[float, ...] = (1.0,)
+    band: float = 0.25
+    max_template_s: float = 3.0
+
+
+def dtw_distance(x: np.ndarray, y: np.ndarray, band: float = DTWSettings.band) -> np.ndarray:
     """Normalized DTW distance between each of ``N`` sequences and one template.
 
     Args:
@@ -92,44 +104,50 @@ def dtw_distance(x: np.ndarray, y: np.ndarray, band: float = BAND) -> np.ndarray
 class DTWDetector:
     """`gesture.evaluation.Detector` using nearest-template DTW (see module docstring)."""
 
-    def __init__(self) -> None:
+    def __init__(self, settings: DTWSettings = DTWSettings()) -> None:
+        self.settings = settings
         self.templates: list[tuple[float, np.ndarray]] = []
 
     def register(self, demos: Mapping[str, Demo]) -> None:
         self.templates = []
         for rec, start, end in demos.values():
-            duration = min((end - start) / FPS, MAX_TEMPLATE_S)
+            duration = min((end - start) / FPS, self.settings.max_template_s)
             feats, _ = windows(rec, np.array([end]), duration)
             self.templates.append((duration, feats[0]))
 
     def score(self, rec: Recording, ends: np.ndarray) -> np.ndarray:
         distances = np.empty((len(ends), len(self.templates)))
         for k, (duration, template) in enumerate(self.templates):
-            per_scale = [dtw_distance(windows(rec, ends, duration * s)[0], template) for s in SCALES]
+            per_scale = [
+                dtw_distance(windows(rec, ends, duration * s)[0], template, self.settings.band)
+                for s in self.settings.scales
+            ]
             distances[:, k] = np.min(per_scale, axis=0)
         return distances
 
 
-def main() -> None:
+def main(settings: DTWSettings = DTWSettings(), eval_settings: EvalSettings = EvalSettings()) -> None:
     """Choose one threshold maximizing F1 on training subjects, then evaluate test subjects."""
     sys.stdout.reconfigure(line_buffering=True)  # show progress even when output goes to a file
-    detector = DTWDetector()
+    print(f"{settings}\n{eval_settings}")
+    detector = DTWDetector(settings)
     print("Scoring training subjects")
-    train = run_detector(detector, split_subjects("train"))
-    candidates = np.quantile(np.concatenate([s.distances.min(axis=1) for s in train]), np.linspace(0, 0.5, 201))
+    train = run_detector(detector, split_subjects("train"), eval_settings)
+    row_min = np.concatenate([s.distances.min(axis=1) for s in train])
+    candidates = np.quantile(row_min[np.isfinite(row_min)], np.linspace(0, 0.5, 201))
     f1s = [evaluate(train, tau).f1 for tau in candidates]
     tau = float(candidates[int(np.argmax(f1s))])
     print(f"  tau = {tau:.4f} (train F1 {max(f1s):.3f})")
 
     print("Scoring test subjects")
-    test = run_detector(detector, split_subjects("test"))
+    test = run_detector(detector, split_subjects("test"), eval_settings)
     r = evaluate(test, tau)
     print(f"  precision {r.precision:.2f}  recall {r.recall:.2f}  F1 {r.f1:.2f}  "
           f"FP/min {r.false_positives_per_minute:.2f}  ({r.true_positives} TP, {r.false_positives} FP, "
           f"{r.misses} missed, {r.minutes:.0f} min)")
     print(f"  timing (s after gesture end): median {np.median(r.timing_s):+.2f}, "
           f"10-90% [{np.percentile(r.timing_s, 10):+.2f}, {np.percentile(r.timing_s, 90):+.2f}]")
-    for code in HELD_OUT_GESTURES:
+    for code in eval_settings.gestures:
         g = evaluate(test, tau, gesture=code)
         print(f"  {code}: precision {g.precision:.2f}  recall {g.recall:.2f}")
 

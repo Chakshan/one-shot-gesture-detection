@@ -5,6 +5,7 @@ from gesture.data.ipn_hands import save_recording, save_video_index
 from gesture.data.recording import CLASS_CODES, Recording, VideoInfo
 from gesture.evaluation import (
     Detection,
+    EvalSettings,
     ScoredStream,
     evaluate,
     match,
@@ -151,7 +152,7 @@ def write_subject(tmp_path):
 def test_run_detector_rotations(tmp_path):
     write_subject(tmp_path)
     det = RecordingDetector()
-    streams = run_detector(det, ["S1_1"], gestures=("TUP", "TDN"), data_dir=tmp_path)
+    streams = run_detector(det, ["S1_1"], EvalSettings(gestures=("TUP", "TDN")), data_dir=tmp_path)
     assert len(streams) == 12  # 4 demo videos x 3 streams
     assert det.registered[0] == {"TUP": ("S1_1_R_#a", 10, 20), "TDN": ("S1_1_R_#a", 30, 40)}
     assert {s.video for s in streams if s.demo_video == "S1_1_R_#a"} == {"S1_1_R_#b", "S1_1_R_#c", "S1_1_R_#d"}
@@ -184,3 +185,12 @@ def test_evaluate_no_hand_no_detection():
     no_hand = ScoredStream("v", "d", ("TUP",), ends, distances_from(matches, 1), instances, np.full(30, 0.4), 60)
     assert evaluate([with_hand], 0.5).true_positives == 1
     assert evaluate([no_hand], 0.5).true_positives == 0
+
+
+def test_evaluate_rejects_mixed_settings():
+    ends = np.arange(2, 12, 2)
+    a = ScoredStream("v", "d", ("TUP",), ends, np.ones((5, 1)), np.zeros((0, 3), int), np.ones(5), 10)
+    b = ScoredStream("v", "d", ("TUP",), ends, np.ones((5, 1)), np.zeros((0, 3), int), np.ones(5), 10,
+                     EvalSettings(grace_s=1.0))
+    with pytest.raises(ValueError, match="different EvalSettings"):
+        evaluate([a, b], 0.5)
