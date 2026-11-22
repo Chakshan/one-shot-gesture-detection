@@ -91,11 +91,25 @@ def test_evaluate_pools_streams_and_accepts_per_gesture_tau():
     matches = [-1] * 30
     matches[10:14] = [0] * 4  # gesture 0 matched around frames 21-27
     stream = ScoredStream("v", "d", ("TUP", "TDN"), ends, distances_from(matches),
-                          np.array([[0, 15, 30], [1, 40, 50]]), num_frames=60)
+                          np.array([[0, 15, 30], [1, 40, 50]]), np.ones(30), num_frames=60)
     result = evaluate([stream, stream], 0.5)
     assert (result.true_positives, result.false_positives, result.misses) == (2, 0, 2)
     assert result.minutes == pytest.approx(2 * 60 / 30 / 60)
     assert evaluate([stream], {"TUP": 0.0, "TDN": 0.5}).true_positives == 0
+
+
+def test_evaluate_per_gesture_adds_up():
+    ends = np.arange(2, 62, 2)
+    matches = [-1] * 30
+    matches[10:14] = [0] * 4  # TUP fires inside its instance
+    matches[20:24] = [0] * 4  # TUP fires again during TDN: false positive
+    stream = ScoredStream("v", "d", ("TUP", "TDN"), ends, distances_from(matches),
+                          np.array([[0, 15, 30], [1, 40, 50]]), np.ones(30), num_frames=60)
+    total, tup, tdn = evaluate([stream], 0.5), evaluate([stream], 0.5, "TUP"), evaluate([stream], 0.5, "TDN")
+    assert (tup.true_positives, tup.false_positives, tup.misses) == (1, 1, 0)
+    assert (tdn.true_positives, tdn.false_positives, tdn.misses) == (0, 0, 1)
+    for field in ("true_positives", "false_positives", "misses"):
+        assert getattr(tup, field) + getattr(tdn, field) == getattr(total, field)
 
 
 # --- run_detector -----------------------------------------------------------------------------
@@ -115,7 +129,7 @@ class RecordingDetector:
 
 
 def write_subject(tmp_path):
-    """One subject with 4 videos; video c has no TDN."""
+    """One subject with 4 videos; video c has no TDN; in video b the hand is lost during TUP."""
     videos = []
     for name, segs in {
         "a": [(0, 0, 10), (TUP, 10, 20), (0, 20, 30), (TDN, 30, 40)],
@@ -124,8 +138,11 @@ def write_subject(tmp_path):
         "d": [(TUP, 0, 10), (TDN, 10, 20), (0, 20, 40)],
     }.items():
         video = f"S1_1_R_#{name}"
-        landmarks = np.full((40, 21, 3), np.nan, np.float32)
-        rec = Recording(video, "S1_1", landmarks, np.zeros(40, bool), np.array(segs, np.int32))
+        present = np.ones(40, bool)
+        if name == "b":
+            present[10:20] = False
+        landmarks = np.where(present[:, None, None], 0.5, np.nan).astype(np.float32) * np.ones((40, 21, 3), np.float32)
+        rec = Recording(video, "S1_1", landmarks, present, np.array(segs, np.int32))
         save_recording(rec, "raw", tmp_path)
         videos.append(VideoInfo(video, "S1_1", "test", 40))
     save_video_index(videos, tmp_path)
@@ -145,3 +162,25 @@ def test_run_detector_rotations(tmp_path):
     stream_d = next(s for s in from_c if s.video == "S1_1_R_#d")
     np.testing.assert_array_equal(stream_d.instances, [[0, 0, 10]])
     np.testing.assert_array_equal(stream_d.ends, np.arange(2, 41, 2))
+
+    # Demo video b lost the hand during TUP: the demo is rejected (not passed to the detector),
+    # but TUP keeps an all-inf column so its stream instances still count (as misses).
+    assert det.registered[1] == {"TDN": ("S1_1_R_#b", 0, 10)}
+    from_b = [s for s in streams if s.demo_video == "S1_1_R_#b"]
+    assert all(s.gestures == ("TUP", "TDN") and np.isinf(s.distances[:, 0]).all() for s in from_b)
+    assert all((s.instances[:, 0] == 0).sum() == 1 for s in from_b)  # each stream's TUP instance is kept
+
+    # Recent presence: stream b has no hand in frames 10-19.
+    stream_b = next(s for s in streams if s.video == "S1_1_R_#b")
+    np.testing.assert_allclose(stream_b.recent_presence[stream_b.ends == 20], [10 / 30])  # frames -10..19: 10 of 30
+
+
+def test_evaluate_no_hand_no_detection():
+    ends = np.arange(2, 62, 2)
+    matches = [-1] * 30
+    matches[10:14] = [0] * 4
+    instances = np.array([[0, 15, 30]])
+    with_hand = ScoredStream("v", "d", ("TUP",), ends, distances_from(matches, 1), instances, np.ones(30), 60)
+    no_hand = ScoredStream("v", "d", ("TUP",), ends, distances_from(matches, 1), instances, np.full(30, 0.4), 60)
+    assert evaluate([with_hand], 0.5).true_positives == 1
+    assert evaluate([no_hand], 0.5).true_positives == 0

@@ -10,6 +10,24 @@ Protocol (following the milestone so results are comparable):
   streams are then neither hits nor misses; like any other unregistered gesture (pointing,
   clicks, ...), they only offer chances for false positives.
 
+Two rules about missing hands, shared by all detectors (raw MediaPipe misses the hand in some
+frames, unevenly across people: per subject, the hand is found in 60-100% of gesture frames,
+median 91%; the corrected landmarks show it was visible):
+
+- Demo quality: a demo in which the hand was found in fewer than `MIN_DEMO_PRESENCE` of its
+  frames is rejected, as a live system would ask the user to record it again. That gesture is
+  still counted: its instances become misses, a conservative stand-in for the re-recording.
+- No hand, no detection: a step can only match if the hand was found in at least
+  `MIN_RECENT_PRESENCE` of the last `RECENT_WINDOW_S` seconds.
+
+Evidence (DTW, single 1.0x window, threshold tuned on training subjects, test subjects): without
+either rule F1 was 0.51, and 424 of 553 false positives were throw-right firing while the hand
+was mostly untracked. Frames without a hand have all-zero features, so a half-empty demo matched
+any half-empty stretch: four half-empty TRT demos from one poorly tracked subject caused 355 of
+388 false positives during pointing. Rejecting demos below 70% gave F1 0.63, skipping windows
+below 50% hand gave F1 0.60, both gave 0.64 (TRT false positives 424 -> 9). The thresholds were
+set before the experiment, not tuned.
+
 A detector only produces a distance matrix (`Detector.score`); turning distances into detections
 (`trigger`) and scoring them (`match`, `evaluate`) is shared code. Scoring the streams is the
 expensive step, so `run_detector` runs it once and `evaluate` can then be called for many
@@ -30,6 +48,9 @@ HELD_OUT_GESTURES = ("TUP", "TDN", "TLT", "TRT", "OP2")
 SCORE_STRIDE = 2  # score every 2nd frame (15 Hz), as in the milestone
 PERSISTENCE_S = 0.2  # a gesture must stay matched this long before it fires
 GRACE_S = 0.5  # a detection may come this long after the gesture's end and still count
+MIN_DEMO_PRESENCE = 0.7  # demos with a hand in fewer of their frames are rejected
+MIN_RECENT_PRESENCE = 0.5  # a step can only match if this share of the last RECENT_WINDOW_S had a hand
+RECENT_WINDOW_S = 1.0
 
 Demo = tuple[Recording, int, int]
 """One demonstration: a Recording and the ``[start, end)`` frames of the demonstrated gesture."""
@@ -66,11 +87,14 @@ class ScoredStream:
     Attributes:
         video: The stream video.
         demo_video: The video the demonstrations came from.
-        gestures: Registered gesture codes, in the column order of ``distances``.
+        gestures: Gesture codes with a demo in this rotation, in the column order of ``distances``
+            (including demos rejected for poor tracking, whose columns are all inf).
         ends: ``[T']`` scored end frames.
         distances: ``[T', K]`` detector output.
         instances: int ``[M, 3]`` rows ``(column, start, end)``: the stream's instances of the
-            registered gestures.
+            gestures in ``gestures``.
+        recent_presence: ``[T']`` share of frames with a hand in the `RECENT_WINDOW_S` before
+            each end.
         num_frames: Length of the stream, for false positives per minute.
     """
 
@@ -80,6 +104,7 @@ class ScoredStream:
     ends: np.ndarray
     distances: np.ndarray
     instances: np.ndarray
+    recent_presence: np.ndarray
     num_frames: int
 
 
@@ -200,26 +225,48 @@ def run_detector(
                 rows = demo_rec.segments[demo_rec.segments[:, 0] == class_ids[code]]
                 if len(rows):  # one video has two TUP instances; the first is used
                     demos[code] = (demo_rec, int(rows[0, 1]), int(rows[0, 2]))
-            detector.register(demos)
-            registered = tuple(demos)
-            column_of = {class_ids[code]: k for k, code in enumerate(registered)}
+            accepted = {
+                code: demo for code, demo in demos.items()
+                if demo[0].present[demo[1] : demo[2]].mean() >= MIN_DEMO_PRESENCE
+            }
+            detector.register(accepted)
+            with_demo = tuple(demos)
+            column_of = {class_ids[code]: k for k, code in enumerate(with_demo)}
+            accepted_columns = [k for k, code in enumerate(with_demo) if code in accepted]
             for video, rec in recs.items():
                 if video == demo_video:
                     continue
                 ends = np.arange(SCORE_STRIDE, rec.num_frames + 1, SCORE_STRIDE)
-                distances = np.asarray(detector.score(rec, ends))
-                if distances.shape != (len(ends), len(registered)) or np.isnan(distances).any():
-                    raise ValueError(f"{video}: detector returned {distances.shape} (or NaN), "
-                                     f"expected ({len(ends)}, {len(registered)})")
+                scores = np.asarray(detector.score(rec, ends))
+                if scores.shape != (len(ends), len(accepted)) or np.isnan(scores).any():
+                    raise ValueError(f"{video}: detector returned {scores.shape} (or NaN), "
+                                     f"expected ({len(ends)}, {len(accepted)})")
+                distances = np.full((len(ends), len(with_demo)), np.inf)
+                distances[:, accepted_columns] = scores
                 instances = np.array(
                     [(column_of[c], s, e) for c, s, e in rec.segments if c in column_of], dtype=np.int64
                 ).reshape(-1, 3)
-                streams.append(ScoredStream(video, demo_video, registered, ends, distances, instances, rec.num_frames))
+                streams.append(ScoredStream(video, demo_video, with_demo, ends, distances, instances,
+                                            recent_presence(rec, ends), rec.num_frames))
     return streams
 
 
-def evaluate(streams: Sequence[ScoredStream], tau: float | Mapping[str, float]) -> Result:
-    """Trigger and match every stream at threshold ``tau`` (one value, or one per gesture code)."""
+def recent_presence(rec: Recording, ends: np.ndarray) -> np.ndarray:
+    """Share of frames with a hand in the `RECENT_WINDOW_S` before each end (frames before the video count as no hand)."""
+    span = round(RECENT_WINDOW_S * FPS)
+    cumulative = np.concatenate([[0], np.cumsum(rec.present)])
+    return (cumulative[ends] - cumulative[np.maximum(ends - span, 0)]) / span
+
+
+def evaluate(
+    streams: Sequence[ScoredStream], tau: float | Mapping[str, float], gesture: str | None = None
+) -> Result:
+    """Trigger and match every stream at threshold ``tau`` (one value, or one per gesture code).
+
+    With ``gesture``, count only that gesture's detections and instances. Detections still come
+    from triggering all registered gestures together, and matching only pairs a detection with an
+    instance of the same gesture, so per-gesture results add up exactly to the overall ones.
+    """
     persistence = round(PERSISTENCE_S * FPS / SCORE_STRIDE)
     grace = round(GRACE_S * FPS)
     tp = fp = fn = 0
@@ -227,7 +274,16 @@ def evaluate(streams: Sequence[ScoredStream], tau: float | Mapping[str, float]) 
     frames = 0
     for s in streams:
         taus = np.array([tau[g] if isinstance(tau, Mapping) else tau for g in s.gestures], dtype=np.float64)
-        t, f, m, tm = match(trigger(s.ends, s.distances, taus, persistence), s.instances, grace)
+        hand_seen = s.recent_presence >= MIN_RECENT_PRESENCE
+        distances = np.where(hand_seen[:, None], s.distances, np.inf)  # no hand, no detection
+        detections, instances = trigger(s.ends, distances, taus, persistence), s.instances
+        if gesture is not None:
+            if gesture not in s.gestures:
+                continue
+            k = s.gestures.index(gesture)
+            detections = [d for d in detections if d.gesture == k]
+            instances = instances[instances[:, 0] == k]
+        t, f, m, tm = match(detections, instances, grace)
         tp, fp, fn = tp + t, fp + f, fn + m
         timing += tm
         frames += s.num_frames
