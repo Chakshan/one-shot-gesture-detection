@@ -2,6 +2,7 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-data/
-scratch/
+# Leading slash: only the top-level folders, not e.g. src/gesture/data/
+/data/
+/scratch/
 CLAUDE.md
