@@ -12,6 +12,8 @@ prepare-data = "gesture.data.prepare:main"
 
 [dependency-groups]
 dev = [
+    "ipykernel>=7.4.0",
+    "matplotlib>=3.11.2",
     "pytest>=8.0",
 ]
 

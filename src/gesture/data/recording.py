@@ -36,6 +36,14 @@ tracking errors from model errors.
 """
 SOURCES: tuple[Source, ...] = get_args(Source)
 
+CLASS_CODES = ("NOG", "P1F", "P2F", "C1F", "C2F", "TUP", "TDN", "TLT", "TRT", "OP2", "2C1", "2C2", "ZIN", "ZOT", "GRB")
+"""IPN HandS gesture codes; a segment's class id indexes this tuple (order of ``classes.txt``).
+
+NOG non-gesture; P1F/P2F pointing with one/two fingers; C1F/C2F click with one/two fingers;
+TUP/TDN/TLT/TRT throw up/down/left/right; OP2 open twice; 2C1/2C2 double click with one/two
+fingers; ZIN/ZOT zoom in/out; GRB grab.
+"""
+
 
 @dataclass(frozen=True)
 class Recording:
@@ -49,8 +57,8 @@ class Recording:
             outside [0, 1]; z is MediaPipe's relative depth. NaN wherever ``present`` is False.
         present: bool ``[T]``, whether a hand was found in each frame.
         segments: int32 ``[S, 3]`` rows of ``(class_id, start, end)`` with 0-based frame indices
-            and ``end`` excluded, so ``landmarks[start:end]`` is exactly the segment. Class 0 is
-            non-gesture. When non-empty, segments are contiguous and cover every frame. An empty
+            and ``end`` excluded, so ``landmarks[start:end]`` is exactly the segment. Class ids
+            index `CLASS_CODES`; 0 is non-gesture. When non-empty, segments are contiguous and cover every frame. An empty
             array means the recording is unlabeled (e.g. live webcam input).
 
     Arrays are made read-only so a Recording can be shared without defensive copies.

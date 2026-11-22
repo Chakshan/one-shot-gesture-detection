@@ -27,9 +27,9 @@ import numpy as np
 
 from gesture.config import DATA_DIR, IMAGE_HEIGHT, IMAGE_WIDTH, LANDMARK_DIMS, NUM_LANDMARKS
 from gesture.data.features import hand_size
-from gesture.data.recording import Recording, Source, VideoInfo, recording_path, video_index_path
+from gesture.data.recording import CLASS_CODES, Recording, Source, VideoInfo, recording_path, video_index_path
 
-NUM_CLASSES = 15  # 14 gestures + non-gesture (classes.txt)
+NUM_CLASSES = len(CLASS_CODES)
 
 
 @dataclass(frozen=True)
