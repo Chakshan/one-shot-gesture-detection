@@ -1,0 +1,147 @@
+import numpy as np
+import pytest
+
+from gesture.data.ipn_hands import save_recording, save_video_index
+from gesture.data.recording import CLASS_CODES, Recording, VideoInfo
+from gesture.evaluation import (
+    Detection,
+    ScoredStream,
+    evaluate,
+    match,
+    run_detector,
+    trigger,
+)
+
+TUP, TDN = CLASS_CODES.index("TUP"), CLASS_CODES.index("TDN")
+
+
+def distances_from(matches, num_gestures=2):
+    """Distance 0 where ``matches[i] == k``, else 1; -1 entries mean nothing matches."""
+    d = np.ones((len(matches), num_gestures))
+    for i, k in enumerate(matches):
+        if k >= 0:
+            d[i, k] = 0.0
+    return d
+
+
+# --- trigger ------------------------------------------------------------------------------------
+
+
+def test_trigger_fires_once_per_run_after_persistence():
+    ends = np.arange(2, 22, 2)  # 10 steps
+    d = distances_from([0, 0, 0, 0, 0, -1, 0, 0, 0, -1])
+    dets = trigger(ends, d, np.array([0.5, 0.5]), persistence=3)
+    assert dets == [Detection(0, ends[2] - 1), Detection(0, ends[8] - 1)]  # re-armed by the break at step 5
+
+
+def test_trigger_needs_full_persistence():
+    d = distances_from([0, 0, -1, 0, 0, -1])
+    assert trigger(np.arange(2, 14, 2), d, np.array([0.5, 0.5]), persistence=3) == []
+
+
+def test_trigger_only_closest_gesture_matches():
+    d = np.array([[0.2, 0.1]] * 4)  # gesture 0 is under its threshold but gesture 1 is closer
+    dets = trigger(np.arange(2, 10, 2), d, np.array([0.5, 0.5]), persistence=3)
+    assert [x.gesture for x in dets] == [1]
+
+
+def test_trigger_switching_gesture_resets_run():
+    d = distances_from([0, 0, 1, 0, 0])
+    assert trigger(np.arange(2, 12, 2), d, np.array([0.5, 0.5]), persistence=3) == []
+
+
+def test_trigger_per_gesture_thresholds():
+    d = np.array([[0.3, 0.9]] * 3)
+    ends = np.arange(2, 8, 2)
+    assert trigger(ends, d, np.array([0.2, 1.0]), persistence=3) == []
+    assert len(trigger(ends, d, np.array([0.4, 1.0]), persistence=3)) == 1
+
+
+# --- match --------------------------------------------------------------------------------------
+
+
+def test_match_grace_window_boundaries():
+    instances = np.array([[0, 100, 130]])
+    grace = 15
+    assert match([Detection(0, 99)], instances, grace)[:3] == (0, 1, 1)  # before start
+    assert match([Detection(0, 100)], instances, grace)[:3] == (1, 0, 0)  # at start
+    assert match([Detection(0, 144)], instances, grace)[:3] == (1, 0, 0)  # last allowed frame
+    assert match([Detection(0, 145)], instances, grace)[:3] == (0, 1, 1)  # too late
+
+
+def test_match_duplicates_wrong_gesture_and_timing():
+    instances = np.array([[0, 100, 130], [1, 200, 230]])
+    dets = [Detection(0, 123), Detection(0, 140), Detection(0, 210)]
+    tp, fp, misses, timing = match(dets, instances, grace=15)
+    assert (tp, fp, misses) == (1, 2, 1)  # duplicate and wrong gesture are false positives
+    assert timing == [123 - 129]
+
+
+def test_match_earliest_unclaimed_instance():
+    instances = np.array([[0, 100, 130], [0, 135, 160]])  # second instance starts inside the first's grace
+    tp, fp, misses, _ = match([Detection(0, 120), Detection(0, 140)], instances, grace=15)
+    assert (tp, fp, misses) == (2, 0, 0)
+
+
+# --- evaluate -----------------------------------------------------------------------------------
+
+
+def test_evaluate_pools_streams_and_accepts_per_gesture_tau():
+    ends = np.arange(2, 62, 2)  # 30 steps
+    matches = [-1] * 30
+    matches[10:14] = [0] * 4  # gesture 0 matched around frames 21-27
+    stream = ScoredStream("v", "d", ("TUP", "TDN"), ends, distances_from(matches),
+                          np.array([[0, 15, 30], [1, 40, 50]]), num_frames=60)
+    result = evaluate([stream, stream], 0.5)
+    assert (result.true_positives, result.false_positives, result.misses) == (2, 0, 2)
+    assert result.minutes == pytest.approx(2 * 60 / 30 / 60)
+    assert evaluate([stream], {"TUP": 0.0, "TDN": 0.5}).true_positives == 0
+
+
+# --- run_detector -----------------------------------------------------------------------------
+
+
+class RecordingDetector:
+    """Fake detector that remembers what it was given."""
+
+    def __init__(self):
+        self.registered = []
+
+    def register(self, demos):
+        self.registered.append({code: (rec.video, s, e) for code, (rec, s, e) in demos.items()})
+
+    def score(self, rec, ends):
+        return np.ones((len(ends), len(self.registered[-1])))
+
+
+def write_subject(tmp_path):
+    """One subject with 4 videos; video c has no TDN."""
+    videos = []
+    for name, segs in {
+        "a": [(0, 0, 10), (TUP, 10, 20), (0, 20, 30), (TDN, 30, 40)],
+        "b": [(TDN, 0, 10), (TUP, 10, 20), (0, 20, 40)],
+        "c": [(0, 0, 15), (TUP, 15, 25), (0, 25, 40)],
+        "d": [(TUP, 0, 10), (TDN, 10, 20), (0, 20, 40)],
+    }.items():
+        video = f"S1_1_R_#{name}"
+        landmarks = np.full((40, 21, 3), np.nan, np.float32)
+        rec = Recording(video, "S1_1", landmarks, np.zeros(40, bool), np.array(segs, np.int32))
+        save_recording(rec, "raw", tmp_path)
+        videos.append(VideoInfo(video, "S1_1", "test", 40))
+    save_video_index(videos, tmp_path)
+
+
+def test_run_detector_rotations(tmp_path):
+    write_subject(tmp_path)
+    det = RecordingDetector()
+    streams = run_detector(det, ["S1_1"], gestures=("TUP", "TDN"), data_dir=tmp_path)
+    assert len(streams) == 12  # 4 demo videos x 3 streams
+    assert det.registered[0] == {"TUP": ("S1_1_R_#a", 10, 20), "TDN": ("S1_1_R_#a", 30, 40)}
+    assert {s.video for s in streams if s.demo_video == "S1_1_R_#a"} == {"S1_1_R_#b", "S1_1_R_#c", "S1_1_R_#d"}
+
+    # Demo video c has no TDN: only TUP is registered, and TDN instances in the streams are dropped.
+    from_c = [s for s in streams if s.demo_video == "S1_1_R_#c"]
+    assert all(s.gestures == ("TUP",) for s in from_c)
+    stream_d = next(s for s in from_c if s.video == "S1_1_R_#d")
+    np.testing.assert_array_equal(stream_d.instances, [[0, 0, 10]])
+    np.testing.assert_array_equal(stream_d.ends, np.arange(2, 41, 2))
