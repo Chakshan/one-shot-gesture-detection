@@ -5,6 +5,7 @@ description = "One-shot detection of user-defined hand gestures in continuous we
 requires-python = ">=3.12"
 dependencies = [
     "numpy>=2.0",
+    "torch>=2.15.0",
 ]
 
 [project.scripts]

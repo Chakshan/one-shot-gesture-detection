@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from typing import Literal
 
+from gesture.encoder.models.conv import ConvSettings
 from gesture.evaluation import EvalSettings
 
 
@@ -21,6 +22,7 @@ class EncoderSettings:
         recent_window_s: Window for ``min_recent_presence``.
         num_validation_subjects: Training subjects held out for checkpoint and threshold choice.
         validation_seed: Seed for choosing them.
+        model: Architecture settings; their type selects the architecture.
     """
 
     train_gestures: tuple[str, ...] = ("C1F", "C2F", "2C1", "2C2", "ZIN", "ZOT", "GRB")
@@ -34,3 +36,4 @@ class EncoderSettings:
     recent_window_s: float = EvalSettings.recent_window_s
     num_validation_subjects: int = 5
     validation_seed: int = 0
+    model: ConvSettings = ConvSettings()
