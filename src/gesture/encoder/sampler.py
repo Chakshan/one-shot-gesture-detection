@@ -86,6 +86,13 @@ def training_recordings(settings: EncoderSettings = EncoderSettings(), source: S
             if v.split == "train" and v.subject not in held_out]
 
 
+def validation_recordings(settings: EncoderSettings = EncoderSettings(), source: Source = "raw",
+                          data_dir: Path = DATA_DIR) -> list[Recording]:
+    """Recordings of the validation subjects."""
+    held_out = set(validation_subjects(settings, data_dir))
+    return [load_recording(v.video, source, data_dir) for v in list_videos(data_dir) if v.subject in held_out]
+
+
 class EpisodeSampler:
     """Draws `Episode`s from ``recordings`` (see module docstring for the rules)."""
 
