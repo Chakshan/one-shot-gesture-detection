@@ -8,12 +8,13 @@ Template and stream windows use the same features as the learned encoder, so the
 between the two methods is about the method, not the inputs.
 
 Result (test subjects, threshold tuned on training subjects, shared presence rules of
-`gesture.evaluation`): precision 0.64, recall 0.64, F1 0.64, 0.78 false positives per minute; the
-milestone's DTW reported 0.74 / 0.57 / 0.64 / 0.44.
+`gesture.evaluation`, scores calibrated by `gesture.calibration` with 4 references): precision
+0.83, recall 0.67, F1 0.745, 0.29 false positives per minute. Uncalibrated: 0.64 / 0.64 / 0.64 /
+0.78. The milestone's DTW reported 0.74 / 0.57 / 0.64 / 0.44.
 
 Design choices:
 
-- One window of the demo's length (``scales`` = 1.0). Five lengths relative to the demo,
+- One window of the demo's length (``scales`` = 1.0; measured before calibration). Five lengths relative to the demo,
   d x {0.5, 0.75, 1, 1.25, 1.5} (2x faster to 1.5x slower), reached the same F1 (0.64; training F1
   0.613 vs 0.618 for one window) at a stricter threshold, while scoring 5x slower: extra lengths
   help true gestures and background alike, and the tuned threshold cancels the gain. One window
@@ -45,6 +46,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from gesture.calibration import NUM_REFERENCES, CalibratedDetector, reference_recordings
 from gesture.config import FPS
 from gesture.data.features import windows
 from gesture.data.recording import Recording
@@ -126,11 +128,12 @@ class DTWDetector:
         return distances
 
 
-def main(settings: DTWSettings = DTWSettings(), eval_settings: EvalSettings = EvalSettings()) -> None:
+def main(settings: DTWSettings = DTWSettings(), eval_settings: EvalSettings = EvalSettings(),
+         num_references: int = NUM_REFERENCES) -> None:
     """Choose one threshold maximizing F1 on training subjects, then evaluate test subjects."""
     sys.stdout.reconfigure(line_buffering=True)  # show progress even when output goes to a file
-    print(f"{settings}\n{eval_settings}")
-    detector = DTWDetector(settings)
+    print(f"{settings}\n{eval_settings}\nnum_references={num_references}")
+    detector = CalibratedDetector(DTWDetector(settings), reference_recordings(), num_references, eval_settings)
     print("Scoring training subjects")
     train = run_detector(detector, split_subjects("train"), eval_settings)
     row_min = np.concatenate([s.distances.min(axis=1) for s in train])

@@ -170,6 +170,10 @@ def trigger(ends: np.ndarray, distances: np.ndarray, tau: np.ndarray, persistenc
     after a step where it does not match, so a long match fires once. This is equivalent to
     firing at the step where the current run of matches reaches exactly ``persistence``.
 
+    Re-arming only once the gesture's own distance rises above ``tau`` (so a step lost to a
+    closer gesture does not re-arm) was tested on DTW and left out: only 15 of 278 test false
+    positives were duplicates, and it removed 6 of them (F1 0.637 -> 0.640, same true positives).
+
     Args:
         ends: ``[T']`` scored end frames.
         distances: ``[T', K]``.
