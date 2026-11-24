@@ -42,7 +42,8 @@ def moving_hand_recording(num_frames=120, seed=0):
     drift = np.cumsum(rng.normal(0, 0.005, (num_frames, 1, 3)), axis=0).astype(np.float32)
     jitter = rng.normal(0, 0.01, (num_frames, 21, 3)).astype(np.float32)
     landmarks = base + drift + jitter
-    return Recording("v", "s", landmarks, np.ones(num_frames, bool), np.zeros((0, 3), np.int32))
+    return Recording("v", "s", landmarks, np.ones(num_frames, bool), np.zeros((0, 2), np.int32), np.zeros(0, str),
+                     (640, 480))
 
 
 def test_detector_shape_and_causality():
@@ -56,7 +57,8 @@ def test_detector_shape_and_causality():
     # Changing frames at or after an end must not change that end's row.
     altered = np.array(rec.landmarks)
     altered[60:] += 0.1
-    rec2 = Recording("v", "s", altered, np.array(rec.present), np.array(rec.segments))
+    rec2 = Recording("v", "s", altered, np.array(rec.present), np.array(rec.bounds), np.array(rec.labels),
+                     rec.image_size)
     scores2 = det.score(rec2, ends)
     early = ends <= 60
     np.testing.assert_array_equal(scores[early], scores2[early])

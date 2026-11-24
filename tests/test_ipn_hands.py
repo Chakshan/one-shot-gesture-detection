@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from gesture.data.ipn_hands import build_recording, parse_segments, pick_hand, subject_of
+from gesture.data.ipn_hands import build_recording, check_classes, parse_segments, pick_hand, subject_of
 
 
 def hand(label, wrist=(0.5, 0.5), knuckle=(0.5, 0.4)):
@@ -13,9 +13,19 @@ def hand(label, wrist=(0.5, 0.5), knuckle=(0.5, 0.4)):
 
 
 def test_parse_segments_converts_to_zero_based_end_exclusive():
-    segments = parse_segments("0, 1, 40\n12, 41, 72\n")
-    np.testing.assert_array_equal(segments, [[0, 0, 40], [12, 40, 72]])
-    assert segments.dtype == np.int32
+    bounds, labels = parse_segments("0, 1, 40\n12, 41, 72\n")
+    np.testing.assert_array_equal(bounds, [[0, 40], [40, 72]])
+    assert bounds.dtype == np.int32
+    assert labels.tolist() == ["NOG", "ZIN"]
+
+
+def test_check_classes():
+    rows = ["id,code,gesture", "0,NOG,Non-gesture", "1,P1F,x", "2,P2F,x", "3,C1F,x", "4,C2F,x", "5,TUP,x",
+            "6,TDN,x", "7,TLT,x", "8,TRT,x", "9,OP2,x", "10,2C1,x", "11,2C2,x", "12,ZIN,x", "13,ZOT,x", "14,GRB,x"]
+    check_classes("\n".join(rows))
+    rows[5], rows[6] = rows[6], rows[5]
+    with pytest.raises(ValueError, match="classes.txt"):
+        check_classes("\n".join(rows))
 
 
 def test_pick_hand_no_hands():
@@ -48,18 +58,18 @@ def test_build_recording():
         f"{video}_000002.jpg": {"hand_landmarks": []},
         f"{video}_000003.jpg": {"hand_landmarks": [hand("Left")]},
     }
-    rec = build_recording(video, 3, frames, parse_segments("0, 1, 3"))
+    rec = build_recording(video, 3, frames, *parse_segments("0, 1, 3"))
     np.testing.assert_array_equal(rec.present, [True, False, True])
     assert np.isnan(rec.landmarks[1]).all()
     np.testing.assert_allclose(rec.landmarks[0, 9], [0.5, 0.4, 0.0])
-    assert rec.subject == "1CM1_1"
+    assert rec.subject == "1CM1_1" and rec.image_size == (640, 480)
 
 
 def test_build_recording_rejects_missing_frames():
     video = "1CM1_1_R_#217"
     frames = {f"{video}_000001.jpg": {"hand_landmarks": []}}
     with pytest.raises(ValueError, match="missing"):
-        build_recording(video, 2, frames, parse_segments("0, 1, 2"))
+        build_recording(video, 2, frames, *parse_segments("0, 1, 2"))
 
 
 def test_subject_of():

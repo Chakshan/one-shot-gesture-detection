@@ -28,7 +28,7 @@ window's first frame", which may have no hand). A window with no hand at all is 
 
 import numpy as np
 
-from gesture.config import FPS, IMAGE_HEIGHT, IMAGE_WIDTH
+from gesture.config import FPS
 from gesture.data.recording import Recording
 
 WINDOW_FRAMES = 32
@@ -66,6 +66,32 @@ def hand_size(xy_px: np.ndarray) -> np.ndarray:
     return np.max(lengths, axis=0)
 
 
+def largest_hand(hands_xy_px: np.ndarray) -> int:
+    """Which of a frame's detected hands to store: the largest by `hand_size`.
+
+    Args:
+        hands_xy_px: ``[H, 21, 2]`` pixel positions of the ``H >= 1`` hands MediaPipe reported.
+
+    Only one hand is stored per frame (`gesture.data.recording`), and the rule uses only what a
+    live system has. Evidence:
+
+    - IPN Hand (all 200 videos, raw MediaPipe against the corrected landmarks; a pick is correct
+      when its mean keypoint distance to the corrected gesturing hand is below 0.05 in normalized
+      units): during gestures the rule picks the right hand in 85.5% of frames, a wrong or badly
+      localized one in 3.8%, nothing in 10.7% (MediaPipe found no hand). Two hands appear in only
+      0.6% of raw gesture frames. Using MediaPipe's Left/Right labels scored no better: matching
+      them against a known gesturing side scored the same, keeping only that side's hands 85.0% /
+      2.5% / 12.5%. Users may gesture with either hand, so there is no expected side anyway.
+      Known cost: when the gesturing hand drops out of view, a lone visible hand is the other one,
+      stored in about 5.9% of non-gesture frames (1.3% for a rule rejecting the wrong label).
+    - Zenodo (1,701 clips, one right hand each): 3,331 frames (1.6%) report two skeletons, always
+      the same hand twice (mean keypoint distance median 0.13 hand sizes, none above 2). Right after
+      a one-hand frame the larger skeleton lies closer to the previous hand than the first-listed
+      one (median 0.34 vs 0.38 hand sizes).
+    """
+    return int(np.argmax(hand_size(hands_xy_px)))
+
+
 def window_frame_indices(ends: np.ndarray, seconds: float, fps: float = FPS) -> np.ndarray:
     """Frame indices sampled for windows ending before each of ``ends``.
 
@@ -82,12 +108,7 @@ def window_frame_indices(ends: np.ndarray, seconds: float, fps: float = FPS) -> 
     return ends[:, None] + offsets[None, :]
 
 
-def windows(
-    rec: Recording,
-    ends: np.ndarray,
-    seconds: float,
-    image_size: tuple[int, int] = (IMAGE_WIDTH, IMAGE_HEIGHT),
-) -> tuple[np.ndarray, np.ndarray]:
+def windows(rec: Recording, ends: np.ndarray, seconds: float) -> tuple[np.ndarray, np.ndarray]:
     """Feature windows of ``rec`` ending before each frame in ``ends``.
 
     Args:
@@ -95,7 +116,6 @@ def windows(
         ends: ``[N]`` exclusive end frames, each in ``[1, rec.num_frames]``. The window for ``end``
             sees frames up to ``end - 1`` only, as a live system would.
         seconds: Window duration.
-        image_size: ``(width, height)`` of the video the landmarks were normalized by.
 
     Returns:
         ``features`` float32 ``[N, WINDOW_FRAMES, NUM_FEATURES]`` and ``mask`` bool
@@ -106,7 +126,7 @@ def windows(
         raise ValueError(f"ends must lie in [1, {rec.num_frames}]")
     idx = window_frame_indices(ends, seconds)
     mask = (idx >= 0) & rec.present[np.maximum(idx, 0)]
-    xy = rec.landmarks[np.maximum(idx, 0), :, :2] * np.array(image_size, np.float32)  # [N, W, 21, 2]
+    xy = rec.landmarks[np.maximum(idx, 0), :, :2] * np.array(rec.image_size, np.float32)  # [N, W, 21, 2]
 
     size = hand_size(xy)  # [N, W]
     wrist = xy[:, :, WRIST, :]  # [N, W, 2]

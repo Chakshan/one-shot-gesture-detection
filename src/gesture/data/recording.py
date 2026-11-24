@@ -9,16 +9,24 @@ Computing features at load time keeps those changes to a code edit instead of a 
 Only one hand is stored per frame. In the IPN HandS corrected landmarks, 99.85% of the 538,713
 frames inside gesture segments show exactly one hand (0.14% show two), so a second hand slot
 would almost always be empty. How the hand is chosen when MediaPipe reports two is documented
-in `gesture.data.ipn_hands.pick_hand`. Supporting two-handed gestures later would mean adding a
+in `gesture.data.features.largest_hand`. Supporting two-handed gestures later would mean adding a
 hand axis to `landmarks` and `present`.
 
-This module is the read side: other code gets Recordings only through `load_recording` and video
-metadata only through `list_videos`. The files (one ``.npz`` per video and source, plus a CSV
-index) are written by `gesture.data.ipn_hands`; both sides locate them through `recording_path`
-and `video_index_path`.
+Segment labels are class codes (`gesture.data.datasets`), not positions in a table, so a file
+means the same thing whatever order any code table is in. Each Recording carries the size of the
+image its landmarks were normalized by: features convert back to pixels with it, and a wrong
+aspect ratio would silently squash every hand.
+
+This module owns the files: other code gets Recordings only through `load_recording` and video
+metadata only through `list_videos`. Dataset modules (`gesture.data.ipn_hands`,
+`gesture.data.zenodo`) build Recordings and write them with `save_recording` and
+`save_video_index`. The files are one ``.npz`` per video and source, plus a CSV index, under a
+dataset's ``data_dir``.
 """
 
 import csv
+import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, get_args
@@ -36,14 +44,6 @@ tracking errors from model errors.
 """
 SOURCES: tuple[Source, ...] = get_args(Source)
 
-CLASS_CODES = ("NOG", "P1F", "P2F", "C1F", "C2F", "TUP", "TDN", "TLT", "TRT", "OP2", "2C1", "2C2", "ZIN", "ZOT", "GRB")
-"""IPN HandS gesture codes; a segment's class id indexes this tuple (order of ``classes.txt``).
-
-NOG non-gesture; P1F/P2F pointing with one/two fingers; C1F/C2F click with one/two fingers;
-TUP/TDN/TLT/TRT throw up/down/left/right; OP2 open twice; 2C1/2C2 double click with one/two
-fingers; ZIN/ZOT zoom in/out; GRB grab.
-"""
-
 
 @dataclass(frozen=True)
 class Recording:
@@ -56,10 +56,11 @@ class Recording:
             native frame rate. x and y are normalized by image width and height and may fall
             outside [0, 1]; z is MediaPipe's relative depth. NaN wherever ``present`` is False.
         present: bool ``[T]``, whether a hand was found in each frame.
-        segments: int32 ``[S, 3]`` rows of ``(class_id, start, end)`` with 0-based frame indices
-            and ``end`` excluded, so ``landmarks[start:end]`` is exactly the segment. Class ids
-            index `CLASS_CODES`; 0 is non-gesture. When non-empty, segments are contiguous and cover every frame. An empty
-            array means the recording is unlabeled (e.g. live webcam input).
+        bounds: int32 ``[S, 2]`` segment ``(start, end)`` with 0-based frame indices and ``end``
+            excluded, so ``landmarks[start:end]`` is exactly the segment. When non-empty, segments
+            are contiguous and cover every frame. Empty means unlabeled (e.g. live webcam input).
+        labels: str ``[S]``, each segment's class code (`gesture.data.datasets`).
+        image_size: ``(width, height)`` in pixels of the video the landmarks were normalized by.
 
     Arrays are made read-only so a Recording can be shared without defensive copies.
     """
@@ -68,10 +69,12 @@ class Recording:
     subject: str
     landmarks: np.ndarray
     present: np.ndarray
-    segments: np.ndarray
+    bounds: np.ndarray
+    labels: np.ndarray
+    image_size: tuple[int, int]
 
     def __post_init__(self) -> None:
-        for name in ("landmarks", "present", "segments"):
+        for name in ("landmarks", "present", "bounds", "labels"):
             getattr(self, name).setflags(write=False)
         self._validate()
 
@@ -84,7 +87,7 @@ class Recording:
             if not ok:
                 raise ValueError(f"Invalid Recording {self.video!r}: {message}")
 
-        lm, present, seg = self.landmarks, self.present, self.segments
+        lm, present, seg = self.landmarks, self.present, self.bounds
         num_frames = len(present)
         check(lm.dtype == np.float32, f"landmarks dtype {lm.dtype}, expected float32")
         check(
@@ -97,9 +100,12 @@ class Recording:
             np.array_equal(nan.any(axis=(1, 2)), ~present) and np.array_equal(nan.all(axis=(1, 2)), ~present),
             "landmarks must be NaN exactly in frames where present is False",
         )
-        check(seg.dtype == np.int32 and seg.ndim == 2 and seg.shape[1] == 3, "segments must be int32 [S, 3]")
+        check(seg.dtype == np.int32 and seg.ndim == 2 and seg.shape[1] == 2, "bounds must be int32 [S, 2]")
+        check(self.labels.dtype.kind == "U" and self.labels.shape == (len(seg),), "labels must be str [S]")
+        check(len(self.image_size) == 2 and all(int(v) == v and v > 0 for v in self.image_size),
+              f"image_size {self.image_size} must be two positive integers")
         if len(seg):
-            starts, ends = seg[:, 1], seg[:, 2]
+            starts, ends = seg[:, 0], seg[:, 1]
             check(starts[0] == 0, f"first segment starts at {starts[0]}, expected 0")
             check(ends[-1] == num_frames, f"last segment ends at {ends[-1]}, expected {num_frames}")
             check(bool((ends > starts).all()), "every segment must have end > start")
@@ -113,7 +119,8 @@ class VideoInfo:
     Attributes:
         video: Video name.
         subject: Subject id.
-        split: Official IPN Hand set, ``"train"`` or ``"test"`` (subject-disjoint).
+        split: ``"train"`` or ``"test"`` (subject-disjoint): IPN Hand's official split; datasets
+            without one (Zenodo) mark every video ``"train"``.
         num_frames: Number of frames in the video's Recordings.
     """
 
@@ -129,7 +136,11 @@ def load_recording(video: str, source: Source, data_dir: Path = DATA_DIR) -> Rec
     if not path.exists():
         raise FileNotFoundError(f"No {source} recording for {video!r} at {path}; run `uv run prepare-data`.")
     with np.load(path) as f:
-        return Recording(video, str(f["subject"]), f["landmarks"], f["present"], f["segments"])
+        if "labels" not in f:
+            raise ValueError(f"{path} predates labelled segments and image sizes; delete its processed/ "
+                             "directory and run `uv run prepare-data`.")
+        return Recording(video, str(f["subject"]), f["landmarks"], f["present"], f["bounds"], f["labels"],
+                         (int(f["image_size"][0]), int(f["image_size"][1])))
 
 
 def list_videos(data_dir: Path = DATA_DIR) -> list[VideoInfo]:
@@ -152,3 +163,27 @@ def recording_path(video: str, source: Source, data_dir: Path = DATA_DIR) -> Pat
 
 def video_index_path(data_dir: Path = DATA_DIR) -> Path:
     return data_dir / "processed" / "videos.csv"
+
+
+def save_recording(rec: Recording, source: Source, data_dir: Path = DATA_DIR) -> None:
+    """Write a Recording atomically, so an interrupted run never leaves a half-written file."""
+    path = recording_path(rec.video, source, data_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".npz.tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            np.savez_compressed(f, subject=np.array(rec.subject), landmarks=rec.landmarks, present=rec.present,
+                                bounds=rec.bounds, labels=rec.labels, image_size=np.array(rec.image_size))
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def save_video_index(videos: list[VideoInfo], data_dir: Path = DATA_DIR) -> None:
+    path = video_index_path(data_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["video", "subject", "split", "num_frames"])
+        writer.writerows((v.video, v.subject, v.split, v.num_frames) for v in videos)

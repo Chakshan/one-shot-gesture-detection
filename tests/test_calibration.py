@@ -10,7 +10,7 @@ T = 300  # frames: 10 s
 def recording(video, subject, present=None):
     present = np.ones(T, bool) if present is None else present
     landmarks = np.where(present[:, None, None], 0.5, np.nan).astype(np.float32) * np.ones((T, 21, 3), np.float32)
-    return Recording(video, subject, landmarks, present, np.array([[0, 0, T]], np.int32))
+    return Recording(video, subject, landmarks, present, np.array([[0, T]], np.int32), np.array(["NOG"]), (640, 480))
 
 
 class FakeDetector:

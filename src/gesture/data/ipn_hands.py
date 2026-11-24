@@ -14,7 +14,6 @@ videos at 30 fps, numbered from 1. That timeline differs from the original IPN H
 import csv
 import hashlib
 import json
-import os
 import shutil
 import tempfile
 import urllib.request
@@ -26,10 +25,12 @@ from typing import Any
 import numpy as np
 
 from gesture.config import DATA_DIR, IMAGE_HEIGHT, IMAGE_WIDTH, LANDMARK_DIMS, NUM_LANDMARKS
-from gesture.data.features import hand_size
-from gesture.data.recording import CLASS_CODES, Recording, Source, VideoInfo, recording_path, video_index_path
+from gesture.data.datasets import IPN
+from gesture.data.features import largest_hand
+from gesture.data.recording import Recording, Source, VideoInfo, recording_path, save_recording, save_video_index
 
-NUM_CLASSES = len(CLASS_CODES)
+CODES = tuple(IPN.classes)  # annotation class ids index this order
+IMAGE_SIZE = (IMAGE_WIDTH, IMAGE_HEIGHT)
 
 
 @dataclass(frozen=True)
@@ -153,11 +154,12 @@ def convert(data_dir: Path = DATA_DIR) -> None:
     To rebuild after changing the conversion, delete ``data/processed``.
     """
     extracted = data_dir / "extracted"
+    check_classes((extracted / ANNOTATIONS.extract_to / "classes.txt").read_text())
     videos = read_video_index(extracted / ANNOTATIONS.extract_to)
     save_video_index(videos, data_dir)
     built = skipped = 0
     for info in videos:
-        segments = parse_segments(
+        bounds, labels = parse_segments(
             (extracted / ANNOTATIONS.extract_to / "temporal_annotations" / f"{info.video}.txt").read_text()
         )
         for source, subdir in LANDMARK_DIR_BY_SOURCE.items():
@@ -165,7 +167,7 @@ def convert(data_dir: Path = DATA_DIR) -> None:
                 skipped += 1
                 continue
             frames = json.loads((extracted / subdir / f"{info.video}.json").read_text())
-            save_recording(build_recording(info.video, info.num_frames, frames, segments), source, data_dir)
+            save_recording(build_recording(info.video, info.num_frames, frames, bounds, labels), source, data_dir)
             built += 1
             if built % 50 == 0:
                 print(f"  built {built} recordings")
@@ -194,58 +196,41 @@ def subject_of(video: str) -> str:
     return "_".join(video.split("_")[:2])
 
 
-def parse_segments(text: str) -> np.ndarray:
-    """Convert annotation lines ``class_id, start, end`` (1-based, end included) to 0-based, end excluded.
+def check_classes(text: str) -> None:
+    """Check ``classes.txt`` (``id,code,gesture`` rows) against `CODES`, which its ids index."""
+    rows = list(csv.DictReader(text.splitlines()))
+    if [(int(r["id"]), r["code"]) for r in rows] != list(enumerate(CODES)):
+        raise ValueError("classes.txt disagrees with gesture.data.datasets.IPN")
 
-    A segment annotated as frames 41-72 becomes ``(class_id, 40, 72)``, so ``landmarks[40:72]``
-    selects exactly its 32 frames.
+
+def parse_segments(text: str) -> tuple[np.ndarray, np.ndarray]:
+    """Annotation lines ``class_id, start, end`` (1-based, end included) -> 0-based end-excluded
+    bounds ``[S, 2]`` and class codes ``[S]``.
+
+    A segment annotated as frames 41-72 becomes ``(40, 72)``, so ``landmarks[40:72]`` selects
+    exactly its 32 frames.
     """
-    rows = []
+    bounds, labels = [], []
     for line in text.splitlines():
         if line.strip():
             class_id, start, end = (int(v) for v in line.split(","))
-            if not 0 <= class_id < NUM_CLASSES:
-                raise ValueError(f"class id {class_id} outside 0..{NUM_CLASSES - 1}")
-            rows.append((class_id, start - 1, end))
-    return np.array(rows, dtype=np.int32).reshape(-1, 3)
+            if not 0 <= class_id < len(CODES):
+                raise ValueError(f"class id {class_id} outside 0..{len(CODES) - 1}")
+            bounds.append((start - 1, end))
+            labels.append(CODES[class_id])
+    return np.array(bounds, dtype=np.int32).reshape(-1, 2), np.array(labels, dtype=str)
 
 
 def pick_hand(hands: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Choose the hand to store for one frame: the only hand, or the larger of two; ignore handedness labels.
-
-    Users may gesture with either hand, so there is no "expected" side to match MediaPipe's
-    Left/Right labels against. The rule only uses information available live.
-
-    Evidence (all 200 videos, raw MediaPipe Hands scored against the corrected landmarks; a pick
-    counts as correct when its mean keypoint distance to the corrected gesturing hand is below
-    0.05 in normalized image units). During gesture frames this rule picks the right hand in about
-    85.5% of frames, a wrong or badly localized hand in 3.8%, and nothing in 10.7%. The misses are
-    MediaPipe not detecting any hand; no picking rule can recover them. Breaking two-hand ties by
-    matching labels against a known gesturing side scored the same during gestures, and keeping
-    only hands labeled with that side scored 85.0% / 2.5% / 12.5%. Two hands appear in only about
-    0.6% of raw gesture frames, so the two-hand rule barely affects results on IPN Hand.
-
-    Known cost: when the gesturing hand is lowered out of view, a lone visible hand is the other
-    hand. This rule then stores that hand in about 5.9% of non-gesture frames, versus 1.3% for a
-    rule that rejects hands with the wrong label. That hand's movement becomes background input.
-    A more principled upgrade, if needed, is to score every visible hand and keep the best match.
-
-    "Larger" uses `gesture.data.features.hand_size` (palm segments, in pixels), the same measure
-    the features use. The measurement above compared a single wrist-to-middle-knuckle length in
-    normalized coordinates instead; the choice only matters in frames with two hands.
-    """
+    """The hand to store for one frame of an IPN HandS landmark file (`largest_hand`), or None."""
     if not hands:
         return None
-    image_size = np.array([IMAGE_WIDTH, IMAGE_HEIGHT])
-
-    def size(hand: dict[str, Any]) -> float:
-        xy = np.array([hand["landmarks"][str(i)][:2] for i in range(NUM_LANDMARKS)]) * image_size
-        return float(hand_size(xy))
-
-    return max(hands, key=size)
+    xy = np.array([[hand["landmarks"][str(i)][:2] for i in range(NUM_LANDMARKS)] for hand in hands])
+    return hands[largest_hand(xy * np.array(IMAGE_SIZE))]
 
 
-def build_recording(video: str, num_frames: int, frames: dict[str, Any], segments: np.ndarray) -> Recording:
+def build_recording(video: str, num_frames: int, frames: dict[str, Any], bounds: np.ndarray,
+                    labels: np.ndarray) -> Recording:
     """Build a Recording from one IPN HandS landmark JSON (already parsed) and its segments."""
     landmarks = np.full((num_frames, NUM_LANDMARKS, LANDMARK_DIMS), np.nan, dtype=np.float32)
     present = np.zeros(num_frames, dtype=bool)
@@ -261,7 +246,7 @@ def build_recording(video: str, num_frames: int, frames: dict[str, Any], segment
             present[index] = True
     if not seen.all():
         raise ValueError(f"{video}: {int((~seen).sum())} frames missing from the landmark file")
-    return Recording(video, subject_of(video), landmarks, present, segments)
+    return Recording(video, subject_of(video), landmarks, present, bounds, labels, IMAGE_SIZE)
 
 
 def _frame_index(video: str, key: str) -> int:
@@ -270,33 +255,3 @@ def _frame_index(video: str, key: str) -> int:
     if not (key.startswith(prefix) and key.endswith(suffix)):
         raise ValueError(f"Unexpected frame key {key!r} in {video}")
     return int(key[len(prefix) : -len(suffix)]) - 1
-
-
-# ---------------------------------------------------------------------------------------------
-# Writing (read side: gesture.data.recording)
-# ---------------------------------------------------------------------------------------------
-
-
-def save_recording(rec: Recording, source: Source, data_dir: Path = DATA_DIR) -> None:
-    """Write a Recording atomically, so an interrupted run never leaves a half-written file."""
-    path = recording_path(rec.video, source, data_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".npz.tmp")
-    try:
-        with os.fdopen(fd, "wb") as f:
-            np.savez_compressed(
-                f, subject=np.array(rec.subject), landmarks=rec.landmarks, present=rec.present, segments=rec.segments
-            )
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-
-
-def save_video_index(videos: list[VideoInfo], data_dir: Path = DATA_DIR) -> None:
-    path = video_index_path(data_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", newline="") as f:
-        writer = csv.writer(f)
-        writer.writerow(["video", "subject", "split", "num_frames"])
-        writer.writerows((v.video, v.subject, v.split, v.num_frames) for v in videos)

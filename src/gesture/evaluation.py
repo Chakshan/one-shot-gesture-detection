@@ -44,7 +44,7 @@ from typing import Protocol
 import numpy as np
 
 from gesture.config import DATA_DIR, FPS
-from gesture.data.recording import CLASS_CODES, Recording, Source, list_videos, load_recording
+from gesture.data.recording import Recording, Source, list_videos, load_recording
 
 @dataclass(frozen=True)
 class EvalSettings:
@@ -254,7 +254,6 @@ def run_detector(
     videos_by_subject: dict[str, list[str]] = {}
     for v in list_videos(data_dir):
         videos_by_subject.setdefault(v.subject, []).append(v.video)
-    class_ids = {code: CLASS_CODES.index(code) for code in settings.gestures}
     streams = []
     for subject in subjects:
         own = [load_recording(video, source, data_dir) for video in sorted(videos_by_subject[subject])]
@@ -267,16 +266,16 @@ def run_detector(
             demo_video = demo_rec.video
             demos = {}
             for code in settings.gestures:
-                rows = demo_rec.segments[demo_rec.segments[:, 0] == class_ids[code]]
+                rows = demo_rec.bounds[demo_rec.labels == code]
                 if len(rows):  # one video has two TUP instances; the first is used
-                    demos[code] = (demo_rec, int(rows[0, 1]), int(rows[0, 2]))
+                    demos[code] = (demo_rec, int(rows[0, 0]), int(rows[0, 1]))
             accepted = {
                 code: demo for code, demo in demos.items()
                 if demo[0].present[demo[1] : demo[2]].mean() >= settings.min_demo_presence
             }
             detector.register(accepted)
             with_demo = tuple(demos)
-            column_of = {class_ids[code]: k for k, code in enumerate(with_demo)}
+            column_of = {code: k for k, code in enumerate(with_demo)}
             accepted_columns = [k for k, code in enumerate(with_demo) if code in accepted]
             for i, rec in enumerate(own):
                 if i == r:
@@ -290,7 +289,8 @@ def run_detector(
                 distances = np.full((len(ends), len(with_demo)), np.inf)
                 distances[:, accepted_columns] = scores
                 instances = np.array(
-                    [(column_of[c], s, e) for c, s, e in rec.segments if c in column_of], dtype=np.int64
+                    [(column_of[c], s, e) for c, (s, e) in zip(rec.labels, rec.bounds) if c in column_of],
+                    dtype=np.int64
                 ).reshape(-1, 3)
                 streams.append(ScoredStream(video, demo_video, with_demo, ends, distances, instances,
                                             recent_presence(rec, ends, settings.recent_window_s),

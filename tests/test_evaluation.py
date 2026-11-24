@@ -1,8 +1,7 @@
 import numpy as np
 import pytest
 
-from gesture.data.ipn_hands import save_recording, save_video_index
-from gesture.data.recording import CLASS_CODES, Recording, VideoInfo
+from gesture.data.recording import Recording, VideoInfo, save_recording, save_video_index
 from gesture.evaluation import (
     Detection,
     EvalSettings,
@@ -13,7 +12,7 @@ from gesture.evaluation import (
     trigger,
 )
 
-TUP, TDN = CLASS_CODES.index("TUP"), CLASS_CODES.index("TDN")
+TUP, TDN = "TUP", "TDN"
 
 
 def distances_from(matches, num_gestures=2):
@@ -133,17 +132,18 @@ def write_subject(tmp_path, subject="S1_1", save_index=True):
     """One subject with 4 videos; video c has no TDN; in video b the hand is lost during TUP."""
     videos = []
     for name, segs in {
-        "a": [(0, 0, 10), (TUP, 10, 20), (0, 20, 30), (TDN, 30, 40)],
-        "b": [(TDN, 0, 10), (TUP, 10, 20), (0, 20, 40)],
-        "c": [(0, 0, 15), (TUP, 15, 25), (0, 25, 40)],
-        "d": [(TUP, 0, 10), (TDN, 10, 20), (0, 20, 40)],
+        "a": [("NOG", 0, 10), (TUP, 10, 20), ("NOG", 20, 30), (TDN, 30, 40)],
+        "b": [(TDN, 0, 10), (TUP, 10, 20), ("NOG", 20, 40)],
+        "c": [("NOG", 0, 15), (TUP, 15, 25), ("NOG", 25, 40)],
+        "d": [(TUP, 0, 10), (TDN, 10, 20), ("NOG", 20, 40)],
     }.items():
         video = f"{subject}_R_#{name}"
         present = np.ones(40, bool)
         if name == "b":
             present[10:20] = False
         landmarks = np.where(present[:, None, None], 0.5, np.nan).astype(np.float32) * np.ones((40, 21, 3), np.float32)
-        rec = Recording(video, subject, landmarks, present, np.array(segs, np.int32))
+        rec = Recording(video, subject, landmarks, present, np.array([(a, b) for _, a, b in segs], np.int32),
+                        np.array([code for code, _, _ in segs]), (640, 480))
         save_recording(rec, "raw", tmp_path)
         videos.append(VideoInfo(video, subject, "test", 40))
     if save_index:

@@ -2,13 +2,12 @@ import numpy as np
 import pytest
 
 from gesture.config import FPS
-from gesture.data.ipn_hands import save_recording, save_video_index
-from gesture.data.recording import CLASS_CODES, Recording, VideoInfo
+from gesture.data.recording import Recording, VideoInfo, save_recording, save_video_index
 from gesture.encoder.sampler import EpisodeSampler, add_drift, training_recordings, validation_subjects
 from gesture.encoder.settings import EncoderSettings
 from gesture.evaluation import recent_presence
 
-NOG, C1F, C2F = (CLASS_CODES.index(c) for c in ("NOG", "C1F", "C2F"))
+NOG, C1F, C2F = "NOG", "C1F", "C2F"
 SEGMENTS = [(NOG, 0, 100), (C1F, 100, 130), (NOG, 130, 200), (C2F, 200, 240), (NOG, 240, 400)]
 SETTINGS = EncoderSettings(train_gestures=("C1F", "C2F"), episode_gestures=2, background_windows=6)
 
@@ -18,7 +17,8 @@ def recording(video, subject, present=None):
     present = np.ones(400, bool) if present is None else present
     hand = np.random.default_rng(0).uniform(0.3, 0.7, (21, 3)).astype(np.float32)
     landmarks = np.where(present[:, None, None], hand, np.nan).astype(np.float32)
-    return Recording(video, subject, landmarks, present, np.array(SEGMENTS, np.int32))
+    return Recording(video, subject, landmarks, present, np.array([(a, b) for _, a, b in SEGMENTS], np.int32),
+                     np.array([code for code, _, _ in SEGMENTS]), (640, 480))
 
 
 def recordings():

@@ -30,7 +30,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
 
-from gesture.data.recording import CLASS_CODES  # noqa: E402
+from gesture.data.datasets import ALL_CODES  # noqa: E402
 from gesture.encoder.eval_sets import VALIDATION  # noqa: E402
 from gesture.encoder.train import RUNS_DIR  # noqa: E402
 
@@ -50,7 +50,7 @@ def label_order(labels) -> list[str]:
     """Gestures in class-code order, each followed by its drift variants by angle."""
     def key(label):
         base, _, drift = label.partition("+drift")
-        return CLASS_CODES.index(base), int(drift) if drift else -1
+        return ALL_CODES.index(base), int(drift) if drift else -1
     return sorted(set(labels), key=key)
 
 
@@ -105,7 +105,8 @@ def top_confusions(res: Results, set_name: str, method: str, n: int = 3) -> str:
 def summary_markdown(run: str, step: str, config: dict, res: Results) -> str:
     s, ts = config["settings"], config["train_settings"]
     lines = [f"# {run}, {step}", "",
-             f"Training gestures {', '.join(s['train_gestures'])}; drift directions {s.get('drift_directions', 0)}; "
+             f"Training gestures {', '.join(s['train_gestures'])}; "
+             f"drift directions {s.get('drift_directions', 0)}; "
              f"background weight {ts['background_weight']}; {ts['steps']} steps.", "",
              "Accuracy = share of queries whose nearest support is their own gesture. Gain = encoder minus the "
              f"untrained mean ({len(res.untrained)} seeds; their range is the initialization noise). "

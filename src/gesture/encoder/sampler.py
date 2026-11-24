@@ -48,11 +48,11 @@ import numpy as np
 
 from gesture.config import DATA_DIR, FPS
 from gesture.data.features import MOVEMENT, windows
-from gesture.data.recording import CLASS_CODES, Recording, Source, list_videos, load_recording
+from gesture.data.datasets import BACKGROUND_CODES
+from gesture.data.recording import Recording, Source, list_videos, load_recording
 from gesture.encoder.settings import EncoderSettings
 from gesture.evaluation import recent_presence, split_subjects
 
-NON_GESTURE = CLASS_CODES.index("NOG")
 MAX_TRIES = 1000
 
 
@@ -115,15 +115,16 @@ class EpisodeSampler:
         self.supports: dict[str, list[tuple[int, int, int]]] = {}
         self.queries: dict[str, list[tuple[int, int, int]]] = {}
         for code in s.train_gestures:
-            c = CLASS_CODES.index(code)
-            instances = [(i, int(a), int(b)) for i, r in enumerate(self.recs) for k, a, b in r.segments if k == c]
+            instances = [(i, int(a), int(b)) for i, r in enumerate(self.recs)
+                         for label, (a, b) in zip(r.labels, r.bounds) if label == code]
             self.supports[code] = [(i, a, b) for i, a, b in instances
                                    if self.recs[i].present[a:b].mean() >= s.min_support_presence]
             self.queries[code] = [(i, a, b) for i, a, b in instances if self._hand_at(i, b)]
             if not self.supports[code] or not self.queries[code]:
                 raise ValueError(f"no usable support or query instances for {code}")
-        self.background = np.array([(i, a, b) for i, r in enumerate(self.recs) for k, a, b in r.segments
-                                    if k == NON_GESTURE], dtype=np.int64).reshape(-1, 3)
+        self.background = np.array([(i, a, b) for i, r in enumerate(self.recs)
+                                    for label, (a, b) in zip(r.labels, r.bounds) if label in BACKGROUND_CODES],
+                                   dtype=np.int64).reshape(-1, 3)
 
     def _hand_at(self, i: int, end: int) -> bool:
         s = self.settings

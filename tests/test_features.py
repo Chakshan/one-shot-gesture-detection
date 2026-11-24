@@ -6,6 +6,7 @@ from gesture.data.features import (
     NUM_FEATURES,
     WINDOW_FRAMES,
     hand_size,
+    largest_hand,
     window_frame_indices,
     windows,
 )
@@ -29,7 +30,7 @@ def recording(frames_px, image_size=(640, 480), present=None):
     landmarks = np.concatenate([xy, np.zeros((*xy.shape[:2], 1))], axis=-1).astype(np.float32)
     present = np.ones(len(xy), bool) if present is None else np.asarray(present, bool)
     landmarks[~present] = np.nan
-    return Recording("v", "s", landmarks, present, np.zeros((0, 3), np.int32))
+    return Recording("v", "s", landmarks, present, np.zeros((0, 2), np.int32), np.zeros(0, str), image_size)
 
 
 def test_window_frame_indices():
@@ -58,9 +59,26 @@ def test_window_before_video_start_is_all_zero():
 def test_aspect_ratio_and_resolution_invariance():
     a = recording([hand_px()], image_size=(640, 480))
     b = recording([hand_px(scale=1.5, offset=(640, 360))], image_size=(1280, 720))
-    fa, _ = windows(a, np.array([1]), seconds=1, image_size=(640, 480))
-    fb, _ = windows(b, np.array([1]), seconds=1, image_size=(1280, 720))
+    fa, _ = windows(a, np.array([1]), seconds=1)  # each Recording's own image size is used
+    fb, _ = windows(b, np.array([1]), seconds=1)
     np.testing.assert_allclose(fa, fb, atol=1e-5)
+
+
+def test_wrong_image_size_distorts_shape():
+    """The bug image sizes on Recordings prevent: 16:9 landmarks read as 4:3 change the features."""
+    a = recording([hand_px()], image_size=(1920, 1080))
+    squashed = Recording(a.video, a.subject, np.array(a.landmarks), np.array(a.present), np.array(a.bounds),
+                         np.array(a.labels), (640, 480))
+    fa, _ = windows(a, np.array([1]), seconds=1)
+    fs, _ = windows(squashed, np.array([1]), seconds=1)
+    assert np.abs(fa - fs).max() > 0.1
+
+
+def test_largest_hand():
+    small, big = hand_px(scale=1.0), hand_px(scale=1.3)
+    assert largest_hand(np.stack([small, big])) == 1
+    assert largest_hand(np.stack([big, small])) == 0
+    assert largest_hand(big[None]) == 0
 
 
 def test_movement_and_size_change_relative_to_first_present_frame():

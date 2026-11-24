@@ -1,20 +1,20 @@
 import numpy as np
 import pytest
 
-from gesture.data.ipn_hands import save_recording, save_video_index
-from gesture.data.recording import CLASS_CODES, Recording, VideoInfo
+from gesture.data.recording import Recording, VideoInfo, save_recording, save_video_index
 
 GESTURES = ("C1F", "C2F", "2C1", "2C2", "ZIN", "ZOT", "GRB", "TUP", "TDN", "TLT", "TRT", "OP2")
 
 
 def every_gesture_recording(video, subject, seed):
     """Every gesture once (30 frames), separated by 60 non-gesture frames; a random hand per frame."""
-    segments, t = [(0, 0, 90)], 90
+    segments, t = [("NOG", 0, 90)], 90
     for code in GESTURES:
-        segments += [(CLASS_CODES.index(code), t, t + 30), (0, t + 30, t + 90)]
+        segments += [(code, t, t + 30), ("NOG", t + 30, t + 90)]
         t += 90
     landmarks = np.random.default_rng(seed).uniform(0.3, 0.7, (t, 21, 3)).astype(np.float32)
-    return Recording(video, subject, landmarks, np.ones(t, bool), np.array(segments, np.int32))
+    return Recording(video, subject, landmarks, np.ones(t, bool), np.array([(a, b) for _, a, b in segments], np.int32),
+                     np.array([code for code, _, _ in segments]), (640, 480))
 
 
 @pytest.fixture
