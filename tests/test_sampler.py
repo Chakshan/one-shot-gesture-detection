@@ -4,7 +4,7 @@ import pytest
 from gesture.config import FPS
 from gesture.data.ipn_hands import save_recording, save_video_index
 from gesture.data.recording import CLASS_CODES, Recording, VideoInfo
-from gesture.encoder.sampler import EpisodeSampler, training_recordings, validation_subjects
+from gesture.encoder.sampler import EpisodeSampler, add_drift, training_recordings, validation_subjects
 from gesture.encoder.settings import EncoderSettings
 from gesture.evaluation import recent_presence
 
@@ -111,3 +111,35 @@ def test_validation_subjects_are_excluded(tmp_path):
     assert held_out == validation_subjects(settings, tmp_path) and len(held_out) == 2
     subjects = {r.subject for r in training_recordings(settings, data_dir=tmp_path)}
     assert subjects == {f"S{k}_1" for k in range(6)} - set(held_out)
+
+
+def test_add_drift_changes_only_movement_of_hand_frames():
+    rng = np.random.default_rng(0)
+    mask = np.ones((2, 32), bool)
+    mask[0, :4] = False  # first hand frame of window 0 is frame 4
+    feats = rng.normal(size=(2, 32, 44)).astype(np.float32) * mask[..., None]
+    out = feats.copy()
+    add_drift(out, mask, np.array([0.0, np.nan]), np.array([2.0, 2.0]))
+    ramp = np.linspace(0, 2, 32) - np.linspace(0, 2, 32)[4]
+    np.testing.assert_allclose(out[0, 4:, 40] - feats[0, 4:, 40], ramp[4:], atol=1e-6)  # x drifts
+    np.testing.assert_array_equal(out[0, :, 41], feats[0, :, 41])  # angle 0: no y drift
+    np.testing.assert_array_equal(out[0, :4], 0.0)  # frames without a hand stay zero
+    np.testing.assert_array_equal(np.delete(out, [40, 41], axis=2), np.delete(feats, [40, 41], axis=2))
+    np.testing.assert_array_equal(out[1], feats[1])  # NaN angle: unchanged
+
+
+def test_drift_classes_share_direction_not_distance():
+    settings = EncoderSettings(train_gestures=("C1F", "C2F"), episode_gestures=5, drift_directions=4)
+    for ep in episodes(settings, n=20)[1]:
+        assert len(set(ep.gestures)) == 5
+        for i, name in enumerate(ep.gestures):
+            end_s, end_q = ep.support[i, -1, 40:42], ep.query[i, -1, 40:42]  # fixed hand: movement = drift
+            if "+drift" not in name:
+                assert not end_s.any() and not end_q.any()
+                continue
+            angle = np.deg2rad(int(name.split("drift")[1]))
+            direction = np.array([np.cos(angle), np.sin(angle)])
+            for end in (end_s, end_q):
+                assert 1.0 - 1e-5 <= end @ direction <= 2.0 + 1e-5
+                np.testing.assert_allclose(end - (end @ direction) * direction, 0, atol=1e-5)
+            assert not np.isclose(np.linalg.norm(end_s), np.linalg.norm(end_q))

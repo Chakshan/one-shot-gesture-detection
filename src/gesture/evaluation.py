@@ -6,6 +6,8 @@ Protocol (following the milestone so results are comparable):
 - For each subject, each of their four videos in turn supplies the demonstrations (each video
   contains exactly one instance of each gesture, except a few videos that lack one), and
   detection runs on the other three videos. Results are pooled over subjects and rotations.
+  Optionally (``run_detector(demo_subjects=...)``) the demos come from another person's video
+  instead, while the scored streams stay the same.
 - A gesture missing from the demo video is not registered in that rotation. Its instances in the
   streams are then neither hits nor misses; like any other unregistered gesture (pointing,
   clicks, ...), they only offer chances for false positives.
@@ -240,16 +242,29 @@ def run_detector(
     settings: EvalSettings = EvalSettings(),
     source: Source = "raw",
     data_dir: Path = DATA_DIR,
+    demo_subjects: Mapping[str, str] | None = None,
 ) -> list[ScoredStream]:
-    """Run every rotation for ``subjects`` and keep the distance matrices (see module docstring)."""
+    """Run every rotation for ``subjects`` and keep the distance matrices (see module docstring).
+
+    ``demo_subjects`` maps a stream subject to the subject whose videos supply the demos (default:
+    the same subject). Rotation ``r`` takes demos from that subject's ``r``-th video (sorted) and
+    scores the stream subject's videos other than their ``r``-th, so a cross-person run scores
+    exactly the same streams as the same-person one.
+    """
     videos_by_subject: dict[str, list[str]] = {}
     for v in list_videos(data_dir):
         videos_by_subject.setdefault(v.subject, []).append(v.video)
     class_ids = {code: CLASS_CODES.index(code) for code in settings.gestures}
     streams = []
     for subject in subjects:
-        recs = {video: load_recording(video, source, data_dir) for video in sorted(videos_by_subject[subject])}
-        for demo_video, demo_rec in recs.items():
+        own = [load_recording(video, source, data_dir) for video in sorted(videos_by_subject[subject])]
+        demo_subject = (demo_subjects or {}).get(subject, subject)
+        demo_recs = own if demo_subject == subject else [
+            load_recording(video, source, data_dir) for video in sorted(videos_by_subject[demo_subject])]
+        if len(demo_recs) != len(own):
+            raise ValueError(f"{demo_subject} has {len(demo_recs)} videos, {subject} has {len(own)}")
+        for r, demo_rec in enumerate(demo_recs):
+            demo_video = demo_rec.video
             demos = {}
             for code in settings.gestures:
                 rows = demo_rec.segments[demo_rec.segments[:, 0] == class_ids[code]]
@@ -263,9 +278,10 @@ def run_detector(
             with_demo = tuple(demos)
             column_of = {class_ids[code]: k for k, code in enumerate(with_demo)}
             accepted_columns = [k for k, code in enumerate(with_demo) if code in accepted]
-            for video, rec in recs.items():
-                if video == demo_video:
+            for i, rec in enumerate(own):
+                if i == r:
                     continue
+                video = rec.video
                 ends = np.arange(settings.score_stride, rec.num_frames + 1, settings.score_stride)
                 scores = np.asarray(detector.score(rec, ends))
                 if scores.shape != (len(ends), len(accepted)) or np.isnan(scores).any():

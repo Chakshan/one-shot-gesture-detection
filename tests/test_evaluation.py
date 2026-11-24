@@ -129,7 +129,7 @@ class RecordingDetector:
         return np.ones((len(ends), len(self.registered[-1])))
 
 
-def write_subject(tmp_path):
+def write_subject(tmp_path, subject="S1_1", save_index=True):
     """One subject with 4 videos; video c has no TDN; in video b the hand is lost during TUP."""
     videos = []
     for name, segs in {
@@ -138,15 +138,17 @@ def write_subject(tmp_path):
         "c": [(0, 0, 15), (TUP, 15, 25), (0, 25, 40)],
         "d": [(TUP, 0, 10), (TDN, 10, 20), (0, 20, 40)],
     }.items():
-        video = f"S1_1_R_#{name}"
+        video = f"{subject}_R_#{name}"
         present = np.ones(40, bool)
         if name == "b":
             present[10:20] = False
         landmarks = np.where(present[:, None, None], 0.5, np.nan).astype(np.float32) * np.ones((40, 21, 3), np.float32)
-        rec = Recording(video, "S1_1", landmarks, present, np.array(segs, np.int32))
+        rec = Recording(video, subject, landmarks, present, np.array(segs, np.int32))
         save_recording(rec, "raw", tmp_path)
-        videos.append(VideoInfo(video, "S1_1", "test", 40))
-    save_video_index(videos, tmp_path)
+        videos.append(VideoInfo(video, subject, "test", 40))
+    if save_index:
+        save_video_index(videos, tmp_path)
+    return videos
 
 
 def test_run_detector_rotations(tmp_path):
@@ -194,3 +196,15 @@ def test_evaluate_rejects_mixed_settings():
                      EvalSettings(grace_s=1.0))
     with pytest.raises(ValueError, match="different EvalSettings"):
         evaluate([a, b], 0.5)
+
+
+def test_run_detector_cross_person_keeps_streams(tmp_path):
+    videos = write_subject(tmp_path, "S1_1", save_index=False) + write_subject(tmp_path, "S2_1", save_index=False)
+    save_video_index(videos, tmp_path)
+    settings = EvalSettings(gestures=("TUP", "TDN"))
+    same = run_detector(RecordingDetector(), ["S1_1"], settings, data_dir=tmp_path)
+    det = RecordingDetector()
+    cross = run_detector(det, ["S1_1"], settings, data_dir=tmp_path, demo_subjects={"S1_1": "S2_1"})
+    assert [s.video for s in cross] == [s.video for s in same]  # identical streams, same order
+    assert [s.demo_video for s in cross] == [s.demo_video.replace("S1_1", "S2_1") for s in same]
+    assert det.registered[0] == {"TUP": ("S2_1_R_#a", 10, 20), "TDN": ("S2_1_R_#a", 30, 40)}

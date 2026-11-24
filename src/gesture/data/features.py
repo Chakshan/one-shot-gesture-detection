@@ -2,7 +2,7 @@
 
 A window covers the last ``seconds`` of video before frame ``end`` and is resampled to
 `WINDOW_FRAMES` frames, so gestures of different durations can be compared at a common length by
-choosing ``seconds`` (the milestone plans 1, 2 and 3 s).
+choosing ``seconds`` (DTW and the encoder take it from the demo's duration).
 
 Resampling picks the nearest real frame instead of interpolating: blending a frame with a hand and
 one without has no sensible answer, and with nearest-frame picking each window frame's mask bit is
@@ -33,6 +33,7 @@ from gesture.data.recording import Recording
 
 WINDOW_FRAMES = 32
 NUM_FEATURES = 44
+MOVEMENT = slice(40, 42)  # feature columns of the wrist movement (see module docstring)
 MAX_LOG_SIZE_CHANGE = 1.0  # about a 2.7x change in apparent hand size
 
 WRIST = 0

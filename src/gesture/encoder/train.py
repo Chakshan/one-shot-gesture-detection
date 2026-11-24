@@ -3,14 +3,15 @@
 Each step embeds ``episodes_per_step`` episodes in one forward pass (a speed trick only: losses
 stay per episode, see `gesture.encoder.losses`), with AdamW and a cosine learning-rate decay.
 
-Validation mirrors the test task without touching test subjects: a fixed set of episodes (drawn
-once, so numbers are comparable across training) from the validation subjects, over the evaluated
-gestures, with support and query from the same person. This uses the evaluated gestures' labels on
-training-split subjects, the same mild leak as tuning DTW's threshold on training subjects.
-Every ``validate_every`` steps it logs losses, 5-way 1-shot accuracy (query's nearest prototype is
-its own) and background rejection (share of background windows at least ``margin`` from every
-prototype), and saves a checkpoint; the final checkpoint is chosen afterwards by validation
-detection F1.
+Every ``validate_every`` steps it saves a checkpoint and logs, on two fixed episode sets
+(`gesture.encoder.eval_sets`; identical for every run): ``fit_*`` on ``fit`` (the training task,
+frozen, scored in eval mode, so unlike the ``train_*`` batch averages it is comparable with
+validation) and ``val_*`` on ``VALIDATION`` (held-out gestures on the validation subjects, support
+and query from different people; this uses the evaluated gestures' labels on training-split
+subjects, the same mild leak as tuning DTW's threshold on training subjects). Each logs the losses,
+1-shot accuracy (the query's nearest prototype is its own) and background rejection (share of
+background windows at least ``margin`` from every prototype). Fuller scoring of checkpoints is
+`gesture.encoder.evaluate`.
 
 Run ``uv run python -m gesture.encoder.train <run name> [--background-weight 0]``; output goes to
 ``runs/<run name>/`` (``settings.json``, ``metrics.csv``, ``step_*.pt``).
@@ -34,9 +35,9 @@ from gesture.data.recording import Source
 from gesture.encoder.losses import background_loss, prototype_loss, squared_distances
 from gesture.encoder.models import build_model
 from gesture.encoder.models.conv import ConvSettings
+from gesture.encoder.eval_sets import VALIDATION, fit_set, sample_episodes
 from gesture.encoder.sampler import Episode, EpisodeSampler, training_recordings, validation_recordings
 from gesture.encoder.settings import EncoderSettings
-from gesture.evaluation import EvalSettings
 
 RUNS_DIR = REPO_ROOT / "runs"
 
@@ -52,8 +53,8 @@ class TrainSettings:
     learning_rate: AdamW peak learning rate (cosine decay to 0).
     weight_decay: AdamW weight decay.
     validate_every: Steps between validation points (each saves a checkpoint).
-    validation_episodes: Size of the fixed validation set.
-    seed: Seed for model initialization, training and validation episodes.
+    validation_episodes: Episodes in each logged set (``fit`` and ``VALIDATION``).
+    seed: Seed for model initialization and training episodes (logged sets are seeded by name).
     """
 
     temperature: float = 10.0
@@ -92,10 +93,10 @@ def validate(model: torch.nn.Module, batch: dict[str, torch.Tensor], ts: TrainSe
     labels = torch.arange(support.shape[1], device=support.device)
     nearest_bg = squared_distances(background, support).min(-1).values
     return {
-        "val_proto": prototype_loss(support, query, ts.temperature).item(),
-        "val_bg": background_loss(support, background, ts.margin).item(),
-        "val_accuracy": (squared_distances(query, support).argmin(-1) == labels).float().mean().item(),
-        "val_rejection": (nearest_bg >= ts.margin).float().mean().item(),
+        "proto": prototype_loss(support, query, ts.temperature).item(),
+        "bg": background_loss(support, background, ts.margin).item(),
+        "accuracy": (squared_distances(query, support).argmin(-1) == labels).float().mean().item(),
+        "rejection": (nearest_bg >= ts.margin).float().mean().item(),
     }
 
 
@@ -128,17 +129,22 @@ def train(settings: EncoderSettings, ts: TrainSettings, run_dir: Path, source: S
     (run_dir / "settings.json").write_text(json.dumps(config, indent=2))
 
     torch.manual_seed(ts.seed)
-    sampler = EpisodeSampler(training_recordings(settings, source, data_dir), settings, np.random.default_rng(ts.seed))
-    val_settings = dataclasses.replace(settings, train_gestures=EvalSettings().gestures, query_subject="same")
-    val_sampler = EpisodeSampler(validation_recordings(settings, source, data_dir), val_settings,
-                                 np.random.default_rng(ts.seed + 1))
-    val_batch = to_tensors([val_sampler.sample() for _ in range(ts.validation_episodes)], device)
+    train_recs = training_recordings(settings, source, data_dir)
+    sampler = EpisodeSampler(train_recs, settings, np.random.default_rng(ts.seed))
+    logged = {
+        "fit": (fit_set(settings), train_recs),
+        "val": (VALIDATION, validation_recordings(settings, source, data_dir)),
+    }
+    batches = {prefix: to_tensors(sample_episodes(dataclasses.replace(es, episodes=ts.validation_episodes),
+                                                  settings, recs), device)
+               for prefix, (es, recs) in logged.items()}
 
     model = build_model(settings.model).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=ts.learning_rate, weight_decay=ts.weight_decay)
     schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=ts.steps)
 
-    fields = ["step", "train_proto", "train_bg", "val_proto", "val_bg", "val_accuracy", "val_rejection", "seconds"]
+    scores = ("proto", "bg", "accuracy", "rejection")
+    fields = ["step", "train_proto", "train_bg", *(f"{p}_{s}" for p in batches for s in scores), "seconds"]
     with open(run_dir / "metrics.csv", "w", newline="") as f:
         csv.writer(f).writerow(fields)
     start, sums, count = time.time(), np.zeros(2), 0
@@ -147,7 +153,8 @@ def train(settings: EncoderSettings, ts: TrainSettings, run_dir: Path, source: S
         nonlocal sums, count
         train_means = sums / count if count else np.full(2, np.nan)
         row = {"step": step, "train_proto": train_means[0], "train_bg": train_means[1],
-               **validate(model, val_batch, ts), "seconds": time.time() - start}
+               **{f"{p}_{k}": v for p, batch in batches.items() for k, v in validate(model, batch, ts).items()},
+               "seconds": time.time() - start}
         with open(run_dir / "metrics.csv", "a", newline="") as f:
             csv.DictWriter(f, fields).writerow(row)
         print("  ".join(f"{k} {v:.4g}" if isinstance(v, float) else f"{k} {v}" for k, v in row.items()))
@@ -177,10 +184,11 @@ def main() -> None:
     parser.add_argument("name", help="run name: output goes to runs/<name>/")
     parser.add_argument("--background-weight", type=float, default=TrainSettings.background_weight)
     parser.add_argument("--steps", type=int, default=TrainSettings.steps)
+    parser.add_argument("--drift-directions", type=int, default=EncoderSettings.drift_directions)
     args = parser.parse_args()
     sys.stdout.reconfigure(line_buffering=True)
     ts = TrainSettings(background_weight=args.background_weight, steps=args.steps)
-    settings = EncoderSettings()
+    settings = EncoderSettings(drift_directions=args.drift_directions)
     print(f"{settings}\n{ts}\ndevice {default_device()}")
     train(settings, ts, RUNS_DIR / args.name)
 

@@ -26,6 +26,17 @@ of the evaluation protocol with the same person's repeats of that gesture in the
   no partial gestures). Training subjects have 110 min of non-gesture footage; windows passing the
   presence bar come from 948 / 475 / 336 distinct segments at 1 / 2 / 3 s. Pointing is never
   background here, so false positives during pointing should be checked at evaluation.
+- Optional synthetic drift classes (``drift_directions``, off by default; `add_drift`): each
+  training gesture also appears with a steady wrist drift in one of several directions, each a
+  separate class. Motivation: the training gestures barely move the wrist and never differ by
+  direction (median wrist travel within the window 0.74-1.03 hand sizes), while three held-out
+  throws travel 1.43-1.58 and differ mainly by direction; trained on them alone (10k steps, L_proto
+  only), held-out 5-way validation accuracy stayed at the untrained level (0.805 vs 0.818) while
+  accuracy on the training gestures for new people rose 0.64 -> 0.91, and zeroing the movement
+  features changed it by under 2 points. With 4 drift directions: 0.823 at the end, 0.862 at best
+  (step 3000; proto_only's best was 0.818), DTW on the same episodes 0.939. At most a modest gain,
+  and within initialization noise: five untrained inits score 0.818-0.846 on the same episodes. The
+  drift is linear over the whole window, unlike a real throw's brief flick.
 """
 
 from collections.abc import Sequence
@@ -36,7 +47,7 @@ from typing import NamedTuple
 import numpy as np
 
 from gesture.config import DATA_DIR, FPS
-from gesture.data.features import windows
+from gesture.data.features import MOVEMENT, windows
 from gesture.data.recording import CLASS_CODES, Recording, Source, list_videos, load_recording
 from gesture.encoder.settings import EncoderSettings
 from gesture.evaluation import recent_presence, split_subjects
@@ -147,9 +158,12 @@ class EpisodeSampler:
 
     def sample(self) -> Episode:
         s = self.settings
-        codes = tuple(self.rng.choice(s.train_gestures, s.episode_gestures, replace=False).tolist())
+        classes = [(code, None) for code in s.train_gestures] + [
+            (code, k) for code in s.train_gestures for k in range(s.drift_directions)]
+        picked = [classes[i] for i in self.rng.choice(len(classes), s.episode_gestures, replace=False)]
+        names = tuple(code if k is None else f"{code}+drift{360 * k // s.drift_directions}" for code, k in picked)
         support_src, query_src = [], []
-        for code in codes:
+        for code, _ in picked:
             (si, sa, sb), (qi, _, qb) = self._support_and_query(code)
             seconds = min(s.window_headroom * (sb - sa) / FPS, s.max_window_s)
             support_src.append((si, sb, seconds))
@@ -167,5 +181,27 @@ class EpisodeSampler:
         support, support_mask, support_sources = featurize(support_src)
         query, query_mask, query_sources = featurize(query_src)
         background, background_mask, background_sources = featurize(background_src)
-        return Episode(codes, support, support_mask, query, query_mask, background, background_mask,
+        if s.drift_directions:
+            angles = np.array([np.nan if k is None else 2 * np.pi * k / s.drift_directions for _, k in picked])
+            for feats, mask in ((support, support_mask), (query, query_mask)):  # independent distances
+                distances = self.rng.uniform(*s.drift_hand_sizes, len(picked))
+                add_drift(feats, mask, angles, distances)
+        return Episode(names, support, support_mask, query, query_mask, background, background_mask,
                        support_sources, query_sources, background_sources)
+
+
+def add_drift(features: np.ndarray, mask: np.ndarray, angles: np.ndarray, distances: np.ndarray) -> None:
+    """Add a steady wrist drift to windows in place: ``distances[i]`` hand sizes over the window in
+    direction ``angles[i]`` (radians in image coordinates; NaN = no drift).
+
+    Only the movement columns of frames with a hand change, and movement stays relative to the
+    window's first hand frame (where it remains 0). Shape and size are unaffected by moving the
+    whole hand.
+    """
+    for i, (angle, distance) in enumerate(zip(angles, distances)):
+        if np.isnan(angle) or not mask[i].any():
+            continue
+        ramp = np.linspace(0.0, distance, features.shape[1])
+        ramp = ramp - ramp[np.argmax(mask[i])]
+        step = np.outer(ramp, [np.cos(angle), np.sin(angle)]).astype(features.dtype)
+        features[i, mask[i], MOVEMENT] += step[mask[i]]

@@ -22,6 +22,9 @@ class EncoderSettings:
         recent_window_s: Window for ``min_recent_presence``.
         num_validation_subjects: Training subjects held out for checkpoint and threshold choice.
         validation_seed: Seed for choosing them.
+        drift_directions: Synthetic drift classes: each training gesture also appears with a
+            steady wrist drift in each of this many evenly spaced directions (0 = off).
+        drift_hand_sizes: Range of the total drift over a window, in hand sizes (drawn per window).
         model: Architecture settings; their type selects the architecture.
     """
 
@@ -36,4 +39,6 @@ class EncoderSettings:
     recent_window_s: float = EvalSettings.recent_window_s
     num_validation_subjects: int = 5
     validation_seed: int = 0
+    drift_directions: int = 0
+    drift_hand_sizes: tuple[float, float] = (1.0, 2.0)
     model: ConvSettings = ConvSettings()
