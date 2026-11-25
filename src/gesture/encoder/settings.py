@@ -30,6 +30,15 @@ class EncoderSettings:
         drift_directions: Synthetic drift classes: each training gesture also appears with a
             steady wrist drift in each of this many evenly spaced directions (0 = off).
         drift_hand_sizes: Range of the total drift over a window, in hand sizes (drawn per window).
+        roll_degrees: Synthetic roll classes: each training gesture also appears with its hand shape
+            rotating in the image plane from 0 to each of these angles over the window, each a
+            separate class (empty = off; `gesture.encoder.sampler.add_roll`).
+        augment_noise: Training augmentation: per window, landmark noise of up to this many hand sizes
+            (`gesture.encoder.sampler.augment`; 0 = off). This and the three below apply to training
+            episodes and ``fit`` only, never to the evaluation sets.
+        augment_movement_scale: Per window, scale wrist movement by a factor in this range.
+        augment_span: Per window, multiply its span in seconds by a factor in this range (a speed change).
+        augment_rotation_degrees: Per window, rotate it in the image plane by up to +-this angle.
         model: Architecture settings; their type selects the architecture.
     """
 
@@ -47,6 +56,11 @@ class EncoderSettings:
     validation_seed: int = 0
     drift_directions: int = 0
     drift_hand_sizes: tuple[float, float] = (1.0, 2.0)
+    roll_degrees: tuple[float, ...] = ()
+    augment_noise: float = 0.0
+    augment_movement_scale: tuple[float, float] = (1.0, 1.0)
+    augment_span: tuple[float, float] = (1.0, 1.0)
+    augment_rotation_degrees: float = 0.0
     model: ConvSettings = ConvSettings()
 
     def __post_init__(self) -> None:
@@ -55,3 +69,34 @@ class EncoderSettings:
         overlap = set(self.train_gestures) & set(self.heldout_gestures)
         if overlap:
             raise ValueError(f"gestures both trained on and held out: {sorted(overlap)}")
+
+
+NO_AUGMENTATION: dict[str, object] = {"augment_noise": 0.0, "augment_movement_scale": (1.0, 1.0),
+                                     "augment_span": (1.0, 1.0), "augment_rotation_degrees": 0.0}
+"""The augmentation fields switched off (their defaults)."""
+
+AUGMENTATIONS: dict[str, dict[str, object]] = {
+    # Zenodo landmarks plus noise of 0.013 hand sizes match IPN's tracking jitter (median second
+    # difference of the shape values 0.33 vs 0.11 clean), so the range reaches IPN's level.
+    "noise": {"augment_noise": 0.015},
+    # IPN's throws travel 0.65-0.8x as far as Zenodo's moves in the same direction (net wrist travel
+    # 0.86 vs 1.06, 0.79 vs 1.21, 0.80 vs 1.26 hand sizes).
+    "scale": {"augment_movement_scale": (0.6, 1.4)},
+    # Repeats already run at 0.65-1.5x their demo's duration (`gesture.encoder.sampler`); this varies
+    # each window on top of that.
+    "speed": {"augment_span": (0.8, 1.25)},
+    # Camera and hand roll; small enough that directions 90 deg apart (left vs up) stay distinct.
+    "rotation": {"augment_rotation_degrees": 20.0},
+}
+"""Named augmentations for `gesture.encoder.train` (``--augment noise,scale`` or ``all``)."""
+
+
+def augmentation(spec: str) -> dict[str, object]:
+    """Settings fields for ``spec``: ``""`` (none), ``"all"``, or names of `AUGMENTATIONS` joined by commas."""
+    names = list(AUGMENTATIONS) if spec == "all" else [n for n in spec.split(",") if n]
+    fields: dict[str, object] = {}
+    for name in names:
+        if name not in AUGMENTATIONS:
+            raise ValueError(f"unknown augmentation {name!r}; known: {sorted(AUGMENTATIONS)} or 'all'")
+        fields |= AUGMENTATIONS[name]
+    return fields

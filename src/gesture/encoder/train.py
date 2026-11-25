@@ -43,7 +43,7 @@ from gesture.encoder.models import build_model
 from gesture.encoder.models.conv import ConvSettings
 from gesture.encoder.presets import gestures
 from gesture.encoder.sampler import Episode, MixedSampler, RecordingPool
-from gesture.encoder.settings import EncoderSettings
+from gesture.encoder.settings import AUGMENTATIONS, EncoderSettings, augmentation
 
 RUNS_DIR = REPO_ROOT / "runs"
 
@@ -196,12 +196,23 @@ def main() -> None:
     parser.add_argument("--drift-directions", type=int, default=EncoderSettings.drift_directions)
     parser.add_argument("--episode-gestures", type=int, default=EncoderSettings.episode_gestures)
     parser.add_argument("--query-subject", choices=("any", "same", "different"), default=EncoderSettings.query_subject)
+    parser.add_argument("--roll-degrees", type=float, nargs="*", default=list(EncoderSettings.roll_degrees),
+                        help="synthetic roll classes, e.g. --roll-degrees 60 -60")
+    parser.add_argument("--augment", default="", help=f"training augmentation: 'all' or a comma list of {list(AUGMENTATIONS)}")
+    parser.add_argument("--width", type=int, default=ConvSettings.width)
+    parser.add_argument("--dropout", type=float, default=ConvSettings.dropout)
+    parser.add_argument("--pooling", choices=("mean", "segments", "flatten"), default=ConvSettings.pooling)
+    parser.add_argument("--segments", type=int, default=ConvSettings.segments)
+    parser.add_argument("--weight-decay", type=float, default=TrainSettings.weight_decay)
     args = parser.parse_args()
     sys.stdout.reconfigure(line_buffering=True)
-    ts = TrainSettings(background_weight=args.background_weight, steps=args.steps, seed=args.seed)
+    ts = TrainSettings(background_weight=args.background_weight, steps=args.steps, seed=args.seed,
+                       weight_decay=args.weight_decay)
+    model = ConvSettings(width=args.width, dropout=args.dropout, pooling=args.pooling, segments=args.segments)
     settings = EncoderSettings(train_gestures=gestures(args.gestures), heldout_gestures=gestures(args.heldout),
                                drift_directions=args.drift_directions, episode_gestures=args.episode_gestures,
-                               query_subject=args.query_subject)
+                               query_subject=args.query_subject, roll_degrees=tuple(args.roll_degrees),
+                               model=model, **augmentation(args.augment))
     print(f"{settings}\n{ts}\ndevice {default_device()}")
     train(settings, ts, RUNS_DIR / args.name)
 

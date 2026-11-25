@@ -33,6 +33,7 @@ from gesture.data.recording import Recording
 
 WINDOW_FRAMES = 32
 NUM_FEATURES = 44
+SHAPE = slice(0, 40)  # feature columns of the hand shape: 20 (x, y) pairs (see module docstring)
 MOVEMENT = slice(40, 42)  # feature columns of the wrist movement (see module docstring)
 MAX_LOG_SIZE_CHANGE = 1.0  # about a 2.7x change in apparent hand size
 

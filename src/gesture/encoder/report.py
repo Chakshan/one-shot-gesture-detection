@@ -17,6 +17,7 @@ Read gains against the untrained seeds' spread and the set's distinct pairs (``s
 
 import argparse
 import csv
+import dataclasses
 import json
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -29,7 +30,8 @@ import numpy as np  # noqa: E402
 from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
 
 from gesture.data.datasets import ALL_CODES  # noqa: E402
-from gesture.encoder.train import RUNS_DIR  # noqa: E402
+from gesture.encoder.settings import EncoderSettings  # noqa: E402
+from gesture.encoder.train import RUNS_DIR, TrainSettings  # noqa: E402
 
 MAX_ANNOTATED_CLASSES = 12
 INK, MUTED, GRID = "#1f1f1e", "#6b6a63", "#e6e5e0"
@@ -44,10 +46,12 @@ def read_csv(path: Path) -> list[dict]:
 
 
 def label_order(labels) -> list[str]:
-    """Gestures in class-code order, each followed by its drift variants by angle."""
+    """Gestures in class-code order, each followed by its synthetic variants (``+drift<angle>``,
+    then ``+roll<degrees>``), each kind by its number."""
     def key(label):
-        base, _, drift = label.partition("+drift")
-        return ALL_CODES.index(base), int(drift) if drift else -1
+        base, _, variant = label.partition("+")
+        kind = next((k for k in ("drift", "roll") if variant.startswith(k)), "")
+        return ALL_CODES.index(base), ("", "drift", "roll").index(kind), float(variant[len(kind):] or 0)
     return sorted(set(labels), key=key)
 
 
@@ -99,13 +103,27 @@ def top_confusions(res: Results, set_name: str, method: str, n: int = 3) -> str:
     return ", ".join(f"{t} → {p} {c / totals[t]:.0%} ({c}/{totals[t]})" for (t, p), c in ranked) or "none"
 
 
+def changed_settings(config: dict) -> list[str]:
+    """``name value`` for every setting of the run that differs from its default (gestures aside)."""
+    defaults = json.loads(json.dumps({"settings": dataclasses.asdict(EncoderSettings()),
+                                      "train_settings": dataclasses.asdict(TrainSettings())}))
+    out = []
+    for group in ("settings", "train_settings"):
+        values, base = dict(config[group]), dict(defaults[group])
+        if group == "settings":
+            values.pop("train_gestures"), values.pop("heldout_gestures")
+            values |= {f"model.{k}": v for k, v in values.pop("model").items()}
+            base |= {f"model.{k}": v for k, v in base.pop("model").items()}
+        out += [f"{k} {v}" for k, v in values.items() if base.get(k) != v]
+    return out
+
+
 def summary_markdown(run: str, step: str, config: dict, res: Results) -> str:
-    s, ts = config["settings"], config["train_settings"]
+    s = config["settings"]
     lines = [f"# {run}, {step}", "",
              f"Training gestures {', '.join(s['train_gestures'])}; "
-             f"held out {', '.join(s['heldout_gestures'])}; "
-             f"drift directions {s.get('drift_directions', 0)}; "
-             f"background weight {ts['background_weight']}; {ts['steps']} steps.", "",
+             f"held out {', '.join(s['heldout_gestures'])}. "
+             f"Changed from the defaults: {'; '.join(changed_settings(config)) or 'nothing'}.", "",
              "Accuracy = share of queries whose nearest support is their own gesture. Gain = encoder minus the "
              f"untrained mean ({len(res.untrained)} seeds; their range is the initialization noise). "
              "Compare a set with its own baselines, not with other sets (way and gestures differ).", "",

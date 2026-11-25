@@ -32,7 +32,7 @@ import numpy as np
 
 from gesture.data.datasets import DATASETS, dataset_of
 from gesture.encoder.sampler import Episode, EpisodeSampler, MixedSampler, People, RecordingPool
-from gesture.encoder.settings import EncoderSettings
+from gesture.encoder.settings import NO_AUGMENTATION, EncoderSettings
 
 TEST_DATASETS = ("ipn",)  # datasets with a test split
 
@@ -46,7 +46,7 @@ class EvalSet:
     gestures: ``"trained"`` or ``"heldout"`` (the run's codes of that kind in ``dataset``).
     query_subject: Whose instance a query is, relative to its support's subject.
     all_way: Every gesture in each episode; otherwise the run's ``episode_gestures``.
-    augmented: Keep the run's synthetic drift classes (only ``fit``).
+    augmented: Keep the run's synthetic classes (drift, roll) and training augmentation (only ``fit``).
     episodes: Number of episodes.
     """
 
@@ -65,7 +65,8 @@ class EvalSet:
 
 
 def fit_set(settings: EncoderSettings) -> EvalSet:
-    """The run's training task, frozen: its people, gestures, query rule, episode size and drift."""
+    """The run's training task, frozen: its people, gestures, query rule, episode size, synthetic
+    classes and augmentation."""
     return EvalSet("fit", "train", None, "trained", settings.query_subject, all_way=False, augmented=True)
 
 
@@ -100,10 +101,10 @@ def episode_settings(eval_set: EvalSet, settings: EncoderSettings) -> EncoderSet
         return dataclasses.replace(settings, query_subject=eval_set.query_subject)
     gestures = _codes(settings, eval_set.dataset, eval_set.gestures)
     held_out = tuple(c for c in settings.heldout_gestures if c not in gestures)
+    synthetic = {} if eval_set.augmented else dict(drift_directions=0, roll_degrees=(), **NO_AUGMENTATION)
     return dataclasses.replace(
         settings, train_gestures=gestures, heldout_gestures=held_out, query_subject=eval_set.query_subject,
-        episode_gestures=len(gestures) if eval_set.all_way else settings.episode_gestures,
-        drift_directions=settings.drift_directions if eval_set.augmented else 0)
+        episode_gestures=len(gestures) if eval_set.all_way else settings.episode_gestures, **synthetic)
 
 
 def sample_episodes(eval_set: EvalSet, settings: EncoderSettings, pool: RecordingPool) -> list[Episode]:
