@@ -7,14 +7,12 @@ step). It only reads ``metrics.csv`` and ``eval/step_N/{predictions,sets}.csv`` 
 - ``summary.md``: per set, the encoder's accuracy next to its baselines, its gain over the
   untrained mean (what training transferred) and its gap to DTW (whether it is useful yet); per
   gesture the same; the most confused pairs for the encoder and DTW.
-- ``curves.png``: losses and accuracies over training, with the validation set's baselines drawn
-  as reference lines.
+- ``curves.png``: the losses of every logged set over training, then one accuracy panel per logged
+  set (``settings.json`` lists them) with that set's baselines as reference lines.
 - ``confusion_<set>.png``: row-normalized confusion matrices, encoder beside DTW: a confusion both
   make points to the input (features, window, labels), one only the encoder makes to training.
 
 Read gains against the untrained seeds' spread and the set's distinct pairs (``sets.csv``).
-Runs from before the ``fit_*`` columns logged validation on held-out gestures with same-person
-queries; their curves are labelled so and use that set's baselines.
 """
 
 import argparse
@@ -31,13 +29,12 @@ import numpy as np  # noqa: E402
 from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
 
 from gesture.data.datasets import ALL_CODES  # noqa: E402
-from gesture.encoder.eval_sets import VALIDATION  # noqa: E402
 from gesture.encoder.train import RUNS_DIR  # noqa: E402
 
-OLD_VALIDATION = "val/heldout/same"
 MAX_ANNOTATED_CLASSES = 12
 INK, MUTED, GRID = "#1f1f1e", "#6b6a63", "#e6e5e0"
-SERIES = {"val": "#2a78d6", "fit": "#eb6834", "train": "#1baf7a"}  # reference categorical order
+SERIES = ("#2a78d6", "#eb6834", "#1baf7a", "#eda100")  # logged sets in order (fit first); fixed categorical order
+METHOD_NAMES = {"encoder": "Encoder", "dtw": "DTW"}
 SEQUENTIAL = LinearSegmentedColormap.from_list("blue", ["#ffffff", "#9ec5f4", "#2a78d6", "#104281"])
 
 
@@ -106,6 +103,7 @@ def summary_markdown(run: str, step: str, config: dict, res: Results) -> str:
     s, ts = config["settings"], config["train_settings"]
     lines = [f"# {run}, {step}", "",
              f"Training gestures {', '.join(s['train_gestures'])}; "
+             f"held out {', '.join(s['heldout_gestures'])}; "
              f"drift directions {s.get('drift_directions', 0)}; "
              f"background weight {ts['background_weight']}; {ts['steps']} steps.", "",
              "Accuracy = share of queries whose nearest support is their own gesture. Gain = encoder minus the "
@@ -142,35 +140,37 @@ def _style(ax, xlabel: str, ylabel: str, title: str) -> None:
     ax.set_title(title, loc="left", color=INK)
 
 
-def plot_curves(metrics: list[dict], res: Results | None, path: Path) -> None:
-    new_format = "fit_accuracy" in metrics[0]
-    reference = VALIDATION.name if new_format else OLD_VALIDATION
-    val_label = f"validation ({reference})"
-    col = lambda k: np.array([float(r[k]) if r[k] not in ("", "nan") else np.nan for r in metrics])  # noqa: E731
+def plot_curves(metrics: list[dict], logged: list[str], res: Results | None, path: Path) -> None:
+    """Loss of every logged set, then one accuracy panel per logged set with its own baselines."""
+    def col(key):
+        return np.array([float(r[key]) if r[key] not in ("", "nan") else np.nan for r in metrics])
+
     step = col("step")
-    fig, (loss_ax, acc_ax) = plt.subplots(1, 2, figsize=(13.5, 4.4))
-    loss_ax.plot(step, col("train_proto"), color=SERIES["train"], lw=2, marker="o", ms=3,
-                 label="training batches (mean since last log, dropout on)")
-    if new_format:
-        loss_ax.plot(step, col("fit_proto"), color=SERIES["fit"], lw=2, marker="o", ms=3,
-                     label="fit (training task, frozen)")
-        acc_ax.plot(step, col("fit_accuracy"), color=SERIES["fit"], lw=2, marker="o", ms=3, label="fit")
-    loss_ax.plot(step, col("val_proto"), color=SERIES["val"], lw=2, marker="o", ms=3, label=val_label)
+    color = {name: SERIES[i % len(SERIES)] for i, name in enumerate(logged)}
+    fig, axes = plt.subplots(1, 1 + len(logged), figsize=(4.3 * (1 + len(logged)), 4.4), layout="constrained")
+    loss_ax, acc_axes = axes[0], axes[1:]
+    loss_ax.plot(step, col("train_proto"), color=MUTED, lw=1.5, ls="--", label="training batches (dropout on)")
+    for name in logged:
+        loss_ax.plot(step, col(f"{name.replace('/', '_')}_proto"), color=color[name], lw=2, marker="o", ms=3,
+                     label=name)
     _style(loss_ax, "training step", "prototype loss (cross-entropy)", "Loss")
     loss_ax.set_ylim(0, None)
-    loss_ax.legend(frameon=False, fontsize=8.5)
+    loss_ax.legend(frameon=False, fontsize=8)
 
-    if res is not None and (reference, "dtw") in res.rows:
-        u = res.untrained_acc(reference)
-        acc_ax.axhspan(u.min(), u.max(), color=GRID, label=f"untrained encoder, {len(u)} seeds")
-        acc_ax.axhline(res.acc(reference, "dtw"), color=MUTED, lw=1.2, ls="--", label="DTW")
-        acc_ax.axhline(res.acc(reference, "raw"), color=MUTED, lw=1.2, ls=":", label="raw features")
-        acc_ax.axhline(1 / int(res.sets[reference]["way"]), color=MUTED, lw=0.8, ls="-.", label="chance")
-    acc_ax.plot(step, col("val_accuracy"), color=SERIES["val"], lw=2, marker="o", ms=3, label=val_label)
-    _style(acc_ax, "training step", "1-shot accuracy", "Accuracy (reference lines: validation set's baselines)")
-    acc_ax.set_ylim(0, 1)
-    acc_ax.legend(frameon=False, fontsize=8.5, loc="upper left", bbox_to_anchor=(1.01, 1))
-    fig.tight_layout()
+    for ax, name in zip(acc_axes, logged):
+        if res is not None and (name, "dtw") in res.rows:
+            u = res.untrained_acc(name)
+            ax.axhspan(u.min(), u.max(), color=GRID, label=f"untrained encoder ({len(u)} seeds)")
+            ax.axhline(res.acc(name, "dtw"), color=MUTED, lw=1.2, ls="--", label="DTW")
+            ax.axhline(res.acc(name, "raw"), color=MUTED, lw=1.2, ls=":", label="raw features")
+            ax.axhline(1 / int(res.sets[name]["way"]), color=MUTED, lw=0.8, ls="-.", label="chance")
+        ax.plot(step, col(f"{name.replace('/', '_')}_accuracy"), color=color[name], lw=2, marker="o", ms=3,
+                label="encoder")
+        _style(ax, "training step", "1-shot accuracy", name)
+        ax.set_ylim(0, 1)
+    handles, labels = acc_axes[0].get_legend_handles_labels()
+    labels = ["encoder (this panel's set)" if lab == "encoder" else lab for lab in labels]
+    fig.legend(handles, labels, loc="outside lower center", ncol=len(labels), frameon=False, fontsize=8.5)
     fig.savefig(path, dpi=130)
     plt.close(fig)
 
@@ -178,7 +178,7 @@ def plot_curves(metrics: list[dict], res: Results | None, path: Path) -> None:
 def plot_confusions(res: Results, set_name: str, path: Path) -> None:
     labels = res.gestures(set_name)
     size = max(4.5, 0.32 * len(labels) + 2)
-    fig, axes = plt.subplots(1, 2, figsize=(2 * size + 1, size))
+    fig, axes = plt.subplots(1, 2, figsize=(2 * size + 1.5, size + 0.6), layout="constrained")
     for ax, method in zip(axes, ("encoder", "dtw")):
         _, counts = res.confusion(set_name, method)
         share = counts / np.maximum(counts.sum(1, keepdims=True), 1)
@@ -187,15 +187,17 @@ def plot_confusions(res: Results, set_name: str, path: Path) -> None:
         ax.set_yticks(range(len(labels)), labels, fontsize=8)
         ax.set_xlabel("predicted")
         ax.set_ylabel("true")
-        ax.set_title(f"{set_name}, {method}: accuracy {res.acc(set_name, method):.3f}", loc="left", color=INK)
+        ax.set_title(f"{METHOD_NAMES[method]} · accuracy {res.acc(set_name, method):.3f}", loc="left", color=INK,
+                     fontsize=10)
         if len(labels) <= MAX_ANNOTATED_CLASSES:
             for i in range(len(labels)):
                 for j in range(len(labels)):
                     if counts[i, j]:
                         ax.text(j, i, f"{share[i, j]:.0%}", ha="center", va="center", fontsize=7,
                                 color="white" if share[i, j] > 0.5 else INK)
-    fig.colorbar(image, ax=axes, shrink=0.8, label="share of the true gesture's queries (rows sum to 1)")
-    fig.savefig(path, dpi=130, bbox_inches="tight")
+    fig.colorbar(image, ax=axes, shrink=0.8, label="share of the true gesture's queries")
+    fig.suptitle(f"{set_name}: confusion (rows sum to 1)", x=0.01, ha="left", color=INK, fontsize=11)
+    fig.savefig(path, dpi=130)
     plt.close(fig)
 
 
@@ -212,7 +214,7 @@ def report_run(run_dir: Path, step: int | None = None) -> Path:
         (out / "summary.md").write_text(summary_markdown(run_dir.name, evaluated[-1].name, config, res))
         for name in res.sets:
             plot_confusions(res, name, out / f"confusion_{name.replace('/', '_')}.png")
-    plot_curves(metrics, res, out / "curves.png")
+    plot_curves(metrics, config["logged_sets"], res, out / "curves.png")
     return out
 
 

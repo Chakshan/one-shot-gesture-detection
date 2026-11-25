@@ -1,58 +1,49 @@
 """Fixed episode sets for scoring encoders: which people, which gestures, whose query.
 
-The standard sets answer "what does the encoder generalize to?" (all on the validation subjects):
-
-    ================  ================================  ==================================
-    gestures          demo and repeat, same person      demo and repeat, different people
-    ================  ================================  ==================================
-    trained           ``val/trained/same``              ``val/trained/different``
-    held-out          ``val/heldout/same``              ``val/heldout/different``
-    ================  ================================  ==================================
-
-plus ``fit``, a frozen sample of the run's own training task (training subjects, its sampler
-settings and augmentation), which measures how well it fits what it trains on. Test-subject
-copies (``test/...``) exist but are only built when asked for, so routine reports never choose
-designs on test subjects.
+Sets are generated from a run's settings. For each dataset with trained gestures there are
+``val/<dataset>/trained/{same,different}`` and for each dataset with held-out gestures
+``val/<dataset>/heldout/{same,different}``, all on that dataset's validation subjects, with the
+demo (support) and repeat (query) from the same or from different people. ``fit`` is a frozen
+sample of the run's own training task (training subjects, its sampler and augmentation), which
+measures how well it fits what it trains on. Test-subject copies (``test/ipn/...``; Zenodo has no
+test split) are only built when asked for, so routine reports never choose designs on test subjects.
 
 Rules:
 
 - A set's episodes depend only on its definition, the run's sampler settings and the data, never on
-  the training seed: the set's name seeds them. Every run is thus scored on identical episodes and
-  baselines can be cached.
-- The ``val/...`` sets are all-way (every gesture of the row in each episode), so confusions are not
+  the training seed: the set's name seeds them. Runs with the same held-out gestures are thus scored
+  on identical held-out episodes, and baselines can be cached.
+- The ``val/...`` sets are all-way (every gesture of the cell in each episode), so confusions are not
   shaped by which gestures happen to meet in an episode; ``fit`` keeps the training episode size.
-  Rows differ in way (7 vs 5) and gesture difficulty, so compare a cell with its own baselines.
-- ``VALIDATION`` (held-out, different people) is the set logged during training: held-out
-  same-person is near its ceiling for every method (5-way: raw features 0.81, DTW 0.94, untrained
-  encoders 0.82-0.85) and draws from only 255 distinct support-query pairs, against 1131 across
-  people.
+  Cells differ in way and gesture difficulty, so compare a cell with its own baselines.
+- Background windows come from the background datasets' footage of the same people
+  (`gesture.encoder.sampler.RecordingPool.background`).
+- Training logs `logged_sets`: ``fit`` and every held-out cross-person set. Held-out same-person is
+  near its ceiling for IPN's test gestures (5-way: raw features 0.81, DTW 0.94, untrained encoders
+  0.82-0.85) and draws from only 255 distinct support-query pairs, against 1130 across people.
 """
 
 import dataclasses
 import zlib
-from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Literal
 
 import numpy as np
 
-from gesture.config import DATA_DIR
-from gesture.data.recording import Recording, Source, list_videos, load_recording
-from gesture.encoder.sampler import Episode, EpisodeSampler, training_recordings, validation_recordings
+from gesture.data.datasets import DATASETS, dataset_of
+from gesture.encoder.sampler import Episode, EpisodeSampler, MixedSampler, People, RecordingPool
 from gesture.encoder.settings import EncoderSettings
-from gesture.evaluation import EvalSettings
 
-People = Literal["train", "val", "test"]
-HELDOUT_GESTURES = EvalSettings().gestures
+TEST_DATASETS = ("ipn",)  # datasets with a test split
 
 
 @dataclass(frozen=True)
 class EvalSet:
     """Attributes:
     name: Unique name; also seeds the episodes.
-    people: ``"train"`` (training subjects minus validation), ``"val"`` or ``"test"``.
-    gestures: ``"trained"`` (the run's ``train_gestures``) or ``"heldout"`` (the evaluated ones).
+    people: Whose recordings (`gesture.encoder.sampler.People`).
+    dataset: The dataset of the people and gestures; None for ``fit`` (all training datasets).
+    gestures: ``"trained"`` or ``"heldout"`` (the run's codes of that kind in ``dataset``).
     query_subject: Whose instance a query is, relative to its support's subject.
     all_way: Every gesture in each episode; otherwise the run's ``episode_gestures``.
     augmented: Keep the run's synthetic drift classes (only ``fit``).
@@ -61,6 +52,7 @@ class EvalSet:
 
     name: str
     people: People
+    dataset: str | None
     gestures: Literal["trained", "heldout"]
     query_subject: Literal["any", "same", "different"]
     all_way: bool = True
@@ -72,40 +64,55 @@ class EvalSet:
         return zlib.crc32(self.name.encode())
 
 
-VALIDATION = EvalSet("val/heldout/different", "val", "heldout", "different")
-
-
 def fit_set(settings: EncoderSettings) -> EvalSet:
     """The run's training task, frozen: its people, gestures, query rule, episode size and drift."""
-    return EvalSet("fit", "train", "trained", settings.query_subject, all_way=False, augmented=True)
+    return EvalSet("fit", "train", None, "trained", settings.query_subject, all_way=False, augmented=True)
+
+
+def _codes(settings: EncoderSettings, dataset: str, gestures: str) -> tuple[str, ...]:
+    pool = settings.train_gestures if gestures == "trained" else settings.heldout_gestures
+    return tuple(c for c in pool if dataset_of(c).name == dataset)
 
 
 def standard_sets(settings: EncoderSettings, test: bool = False) -> list[EvalSet]:
-    """``fit`` plus the four validation cells (and their test copies if ``test``)."""
-    people: list[People] = ["val", "test"] if test else ["val"]
-    return [fit_set(settings)] + [EvalSet(f"{p}/{g}/{q}", p, g, q) for p in people
-                                  for g in ("trained", "heldout") for q in ("same", "different")]
+    """``fit``, then per dataset its trained and held-out cells (and IPN's test copies if ``test``)."""
+    sets = [fit_set(settings)]
+    for people in ("val", "test") if test else ("val",):
+        for dataset in DATASETS:
+            if people == "test" and dataset not in TEST_DATASETS:
+                continue
+            for gestures in ("trained", "heldout"):
+                if _codes(settings, dataset, gestures):
+                    sets += [EvalSet(f"{people}/{dataset}/{gestures}/{q}", people, dataset, gestures, q)
+                             for q in ("same", "different")]
+    return sets
+
+
+def logged_sets(settings: EncoderSettings) -> list[EvalSet]:
+    """The sets training logs: ``fit`` and every held-out cross-person validation set."""
+    return [s for s in standard_sets(settings)
+            if s.name == "fit" or (s.gestures == "heldout" and s.query_subject == "different")]
 
 
 def episode_settings(eval_set: EvalSet, settings: EncoderSettings) -> EncoderSettings:
-    """The run's sampler settings adapted to ``eval_set``."""
-    gestures = settings.train_gestures if eval_set.gestures == "trained" else HELDOUT_GESTURES
+    """The run's sampler settings adapted to ``eval_set`` (``fit``: the run's own)."""
+    if eval_set.dataset is None:
+        return dataclasses.replace(settings, query_subject=eval_set.query_subject)
+    gestures = _codes(settings, eval_set.dataset, eval_set.gestures)
+    held_out = tuple(c for c in settings.heldout_gestures if c not in gestures)
     return dataclasses.replace(
-        settings, train_gestures=gestures, query_subject=eval_set.query_subject,
+        settings, train_gestures=gestures, heldout_gestures=held_out, query_subject=eval_set.query_subject,
         episode_gestures=len(gestures) if eval_set.all_way else settings.episode_gestures,
         drift_directions=settings.drift_directions if eval_set.augmented else 0)
 
 
-def people_recordings(people: People, settings: EncoderSettings, source: Source = "raw",
-                      data_dir: Path = DATA_DIR) -> list[Recording]:
-    if people == "train":
-        return training_recordings(settings, source, data_dir)
-    if people == "val":
-        return validation_recordings(settings, source, data_dir)
-    return [load_recording(v.video, source, data_dir) for v in list_videos(data_dir) if v.split == "test"]
-
-
-def sample_episodes(eval_set: EvalSet, settings: EncoderSettings, recordings: Sequence[Recording]) -> list[Episode]:
-    """``eval_set``'s episodes; ``recordings`` must be its people's (`people_recordings`)."""
-    sampler = EpisodeSampler(recordings, episode_settings(eval_set, settings), np.random.default_rng(eval_set.seed))
+def sample_episodes(eval_set: EvalSet, settings: EncoderSettings, pool: RecordingPool) -> list[Episode]:
+    """``eval_set``'s episodes, from ``pool`` (which must hold ``settings``' recordings)."""
+    sampler_settings = episode_settings(eval_set, settings)
+    background = pool.background(eval_set.people)
+    if eval_set.dataset is None:
+        sampler = MixedSampler(pool.training(), sampler_settings, eval_set.seed, background)
+    else:
+        sampler = EpisodeSampler(pool.get(eval_set.dataset, eval_set.people), sampler_settings,
+                                 np.random.default_rng(eval_set.seed), background)
     return [sampler.sample() for _ in range(eval_set.episodes)]

@@ -23,14 +23,14 @@ from pathlib import Path
 
 import numpy as np
 
-from gesture.config import DATA_DIR
+from gesture.config import IPN_DIR
 from gesture.data.recording import Recording, Source, list_videos, load_recording
 from gesture.evaluation import Demo, Detector, EvalSettings, recent_presence
 
 NUM_REFERENCES = 4
 
 
-def reference_recordings(source: Source = "raw", data_dir: Path = DATA_DIR) -> list[Recording]:
+def reference_recordings(source: Source = "raw", data_dir: Path = IPN_DIR) -> list[Recording]:
     """First video (by name) of each training subject, in subject order."""
     first: dict[str, str] = {}
     for v in sorted(list_videos(data_dir), key=lambda v: v.video):

@@ -43,7 +43,7 @@ from typing import Protocol
 
 import numpy as np
 
-from gesture.config import DATA_DIR, FPS
+from gesture.config import IPN_DIR, FPS
 from gesture.data.recording import Recording, Source, list_videos, load_recording
 
 @dataclass(frozen=True)
@@ -231,7 +231,7 @@ def match(detections: Sequence[Detection], instances: np.ndarray, grace: int) ->
     return int(claimed.sum()), false_positives, int((~claimed).sum()), timing
 
 
-def split_subjects(split: str, data_dir: Path = DATA_DIR) -> list[str]:
+def split_subjects(split: str, data_dir: Path = IPN_DIR) -> list[str]:
     """Subjects of the official ``"train"`` or ``"test"`` split, sorted."""
     return sorted({v.subject for v in list_videos(data_dir) if v.split == split})
 
@@ -241,7 +241,7 @@ def run_detector(
     subjects: Sequence[str],
     settings: EvalSettings = EvalSettings(),
     source: Source = "raw",
-    data_dir: Path = DATA_DIR,
+    data_dir: Path = IPN_DIR,
     demo_subjects: Mapping[str, str] | None = None,
 ) -> list[ScoredStream]:
     """Run every rotation for ``subjects`` and keep the distance matrices (see module docstring).

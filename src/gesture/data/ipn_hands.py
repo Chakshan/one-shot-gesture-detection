@@ -24,7 +24,7 @@ from typing import Any
 
 import numpy as np
 
-from gesture.config import DATA_DIR, IMAGE_HEIGHT, IMAGE_WIDTH, LANDMARK_DIMS, NUM_LANDMARKS
+from gesture.config import IPN_DIR, IMAGE_HEIGHT, IMAGE_WIDTH, LANDMARK_DIMS, NUM_LANDMARKS
 from gesture.data.datasets import IPN
 from gesture.data.features import largest_hand
 from gesture.data.recording import Recording, Source, VideoInfo, recording_path, save_recording, save_video_index
@@ -41,7 +41,7 @@ class Archive:
         filename: Name of the zip on Google Drive and on disk.
         drive_id: Google Drive file id from the official README.
         sha256: Expected checksum of the zip.
-        extract_to: Subdirectory of ``data/extracted`` to unpack into.
+        extract_to: Subdirectory of ``data/ipn/extracted`` to unpack into.
     """
 
     filename: str
@@ -88,7 +88,7 @@ LANDMARK_DIR_BY_SOURCE: dict[Source, str] = {
 # ---------------------------------------------------------------------------------------------
 
 
-def download(archive: Archive, data_dir: Path = DATA_DIR) -> None:
+def download(archive: Archive, data_dir: Path = IPN_DIR) -> None:
     """Download an archive unless a copy with the right checksum is already on disk."""
     path = data_dir / "downloads" / archive.filename
     if path.exists():
@@ -120,7 +120,7 @@ def download(archive: Archive, data_dir: Path = DATA_DIR) -> None:
         tmp.unlink(missing_ok=True)
 
 
-def extract(archive: Archive, data_dir: Path = DATA_DIR) -> None:
+def extract(archive: Archive, data_dir: Path = IPN_DIR) -> None:
     """Unpack an archive once; a marker file records that extraction finished."""
     extracted = data_dir / "extracted"
     marker = extracted / f".done-{archive.filename}"
@@ -148,10 +148,10 @@ def _sha256(path: Path) -> str:
 # ---------------------------------------------------------------------------------------------
 
 
-def convert(data_dir: Path = DATA_DIR) -> None:
+def convert(data_dir: Path = IPN_DIR) -> None:
     """Write the video index and every (video, source) Recording not already on disk.
 
-    To rebuild after changing the conversion, delete ``data/processed``.
+    To rebuild after changing the conversion, delete ``data/ipn/processed``.
     """
     extracted = data_dir / "extracted"
     check_classes((extracted / ANNOTATIONS.extract_to / "classes.txt").read_text())

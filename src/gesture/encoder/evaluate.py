@@ -22,18 +22,17 @@ import csv
 import dataclasses
 import hashlib
 import json
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 import numpy as np
 import torch
 
-from gesture.config import DATA_DIR
 from gesture.data.recording import Source
 from gesture.dtw import dtw_distance
-from gesture.encoder.eval_sets import EvalSet, episode_settings, people_recordings, sample_episodes, standard_sets
+from gesture.encoder.eval_sets import EvalSet, episode_settings, sample_episodes, standard_sets
 from gesture.encoder.models import build_model
-from gesture.encoder.sampler import Episode
+from gesture.encoder.sampler import Episode, RecordingPool
 from gesture.encoder.settings import EncoderSettings
 from gesture.encoder.train import RUNS_DIR, default_device, embed, load_checkpoint, to_tensors
 
@@ -114,7 +113,8 @@ def baseline_rows(eval_set: EvalSet, settings: EncoderSettings, episodes: Sequen
 
 def set_summary(eval_set: EvalSet, episodes: Sequence[Episode]) -> dict:
     pairs = {(s, q) for e in episodes for s, q in zip(e.support_sources, e.query_sources)}
-    return {"set": eval_set.name, "people": eval_set.people, "gestures": eval_set.gestures,
+    return {"set": eval_set.name, "people": eval_set.people, "dataset": eval_set.dataset or "all",
+            "gestures": eval_set.gestures,
             "query_subject": eval_set.query_subject, "way": len(episodes[0].gestures), "episodes": len(episodes),
             "queries": sum(len(e.gestures) for e in episodes), "distinct_pairs": len(pairs)}
 
@@ -138,20 +138,19 @@ def checkpoint_path(run_dir: Path, step: int | None = None) -> Path:
 
 
 def evaluate_run(run_dir: Path, step: int | None = None, test: bool = False, source: Source = "raw",
-                 data_dir: Path = DATA_DIR, cache_dir: Path = RUNS_DIR / "_baselines",
+                 data_dirs: Mapping[str, Path] | None = None, cache_dir: Path = RUNS_DIR / "_baselines",
                  device: torch.device | None = None, episodes: int | None = None) -> Path:
     """Write ``predictions.csv`` and ``sets.csv`` for one checkpoint; returns their directory.
     ``episodes`` overrides every set's episode count (for quick looks and tests)."""
     device = device or default_device()
     checkpoint = checkpoint_path(run_dir, step)
     model, settings = load_checkpoint(checkpoint, device)
-    predictions, summaries, recordings = [], [], {}
+    predictions, summaries = [], []
+    pool = RecordingPool(settings, source, data_dirs)
     for eval_set in standard_sets(settings, test):
         if episodes is not None:
             eval_set = dataclasses.replace(eval_set, episodes=episodes)
-        if eval_set.people not in recordings:
-            recordings[eval_set.people] = people_recordings(eval_set.people, settings, source, data_dir)
-        eps = sample_episodes(eval_set, settings, recordings[eval_set.people])
+        eps = sample_episodes(eval_set, settings, pool)
         predictions += prediction_rows(eval_set.name, "encoder", eps, encoder_distances(model, eps, device))
         predictions += baseline_rows(eval_set, settings, eps, source, cache_dir, device)
         summaries.append(set_summary(eval_set, eps))

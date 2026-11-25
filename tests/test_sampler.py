@@ -3,7 +3,7 @@ import pytest
 
 from gesture.config import FPS
 from gesture.data.recording import Recording, VideoInfo, save_recording, save_video_index
-from gesture.encoder.sampler import EpisodeSampler, add_drift, training_recordings, validation_subjects
+from gesture.encoder.sampler import EpisodeSampler, MixedSampler, add_drift, people_recordings, validation_subjects
 from gesture.encoder.settings import EncoderSettings
 from gesture.evaluation import recent_presence
 
@@ -106,11 +106,63 @@ def test_validation_subjects_are_excluded(tmp_path):
         save_recording(rec, "raw", tmp_path)
         videos.append(VideoInfo(rec.video, rec.subject, split, 400))
     save_video_index(videos, tmp_path)
-    settings = EncoderSettings(num_validation_subjects=2)
-    held_out = validation_subjects(settings, tmp_path)
-    assert held_out == validation_subjects(settings, tmp_path) and len(held_out) == 2
-    subjects = {r.subject for r in training_recordings(settings, data_dir=tmp_path)}
-    assert subjects == {f"S{k}_1" for k in range(6)} - set(held_out)
+    settings = EncoderSettings(validation_subjects=(("ipn", 2),))
+    dirs = {"ipn": tmp_path}
+    held_out = validation_subjects(settings, "ipn", dirs)
+    assert held_out == validation_subjects(settings, "ipn", dirs) and len(held_out) == 2
+    assert set(held_out) <= {f"S{k}_1" for k in range(6)}  # drawn from the training split only
+
+    def subjects(people):
+        return {r.subject for r in people_recordings(settings, "ipn", people, data_dirs=dirs)}
+    assert subjects("train") == {f"S{k}_1" for k in range(6)} - set(held_out)
+    assert subjects("val") == set(held_out)
+    assert subjects("test") == {"S6_1", "S7_1"}
+    with pytest.raises(ValueError, match="validation subject count"):
+        validation_subjects(settings, "zenodo", dirs)
+
+
+def zenodo_recording(video, subject):
+    """Like `recording`, but labelled with three Zenodo gestures and Zenodo idle (no background)."""
+    labels = {"NOG": "Z00", "C1F": "Z05", "C2F": "Z06"}
+    segments = SEGMENTS[:-1] + [("Z07", 240, 300), ("NOG", 300, 400)]
+    rec = recording(video, subject)
+    return Recording(video, subject, np.array(rec.landmarks), np.array(rec.present),
+                     np.array([(a, b) for _, a, b in segments], np.int32),
+                     np.array([labels.get(code, code) for code, _, _ in segments]), (1920, 1080))
+
+
+MIXED = EncoderSettings(train_gestures=("C1F", "C2F", "Z05", "Z06", "Z07"), episode_gestures=2, background_windows=3)
+
+
+def mixed_sampler(seed=0):
+    ipn = recordings()
+    zen = [zenodo_recording("z1", "ZA"), zenodo_recording("z2", "ZA"), zenodo_recording("z3", "ZB")]
+    return MixedSampler({"ipn": ipn, "zenodo": zen}, MIXED, seed, background_recordings=ipn)
+
+
+def test_mixed_sampler_never_mixes_datasets_and_picks_by_class_count():
+    sampler = mixed_sampler()
+    eps = [sampler.sample() for _ in range(2000)]
+    from_zenodo = [all(g.startswith("Z") for g in e.gestures) for e in eps]
+    assert all(z or not any(g.startswith("Z") for g in e.gestures) for z, e in zip(from_zenodo, eps))
+    assert np.mean(from_zenodo) == pytest.approx(3 / 5, abs=0.04)  # 3 of the 5 training gestures
+    # background always comes from the IPN pool, also in Zenodo episodes
+    assert all(b.video in {"a1", "a2", "b1"} for e in eps for b in e.background_sources)
+
+
+def test_mixed_sampler_with_one_dataset_equals_episode_sampler():
+    recs = recordings()
+    mixed = MixedSampler({"ipn": recs}, SETTINGS, 7)
+    plain = EpisodeSampler(recs, SETTINGS, np.random.default_rng(7))
+    for _ in range(5):
+        a, b = mixed.sample(), plain.sample()
+        assert (a.gestures, a.support_sources, a.query_sources, a.background_sources) == (
+            b.gestures, b.support_sources, b.query_sources, b.background_sources)
+
+
+def test_mixed_sampler_rejects_too_few_gestures_per_dataset():
+    with pytest.raises(ValueError, match="fewer than"):
+        MixedSampler({"ipn": recordings()}, EncoderSettings(train_gestures=("C1F", "C2F"), episode_gestures=3), 0)
 
 
 def test_add_drift_changes_only_movement_of_hand_frames():

@@ -33,7 +33,7 @@ from typing import Literal, get_args
 
 import numpy as np
 
-from gesture.config import DATA_DIR, LANDMARK_DIMS, NUM_LANDMARKS
+from gesture.config import IPN_DIR, LANDMARK_DIMS, NUM_LANDMARKS
 
 Source = Literal["raw", "corrected"]
 """Which landmarks a Recording holds.
@@ -130,7 +130,7 @@ class VideoInfo:
     num_frames: int
 
 
-def load_recording(video: str, source: Source, data_dir: Path = DATA_DIR) -> Recording:
+def load_recording(video: str, source: Source, data_dir: Path = IPN_DIR) -> Recording:
     """Load one video's Recording from the given landmark source."""
     path = recording_path(video, source, data_dir)
     if not path.exists():
@@ -143,7 +143,7 @@ def load_recording(video: str, source: Source, data_dir: Path = DATA_DIR) -> Rec
                          (int(f["image_size"][0]), int(f["image_size"][1])))
 
 
-def list_videos(data_dir: Path = DATA_DIR) -> list[VideoInfo]:
+def list_videos(data_dir: Path = IPN_DIR) -> list[VideoInfo]:
     """Return the index of all prepared videos, sorted by video name."""
     path = video_index_path(data_dir)
     if not path.exists():
@@ -155,17 +155,17 @@ def list_videos(data_dir: Path = DATA_DIR) -> list[VideoInfo]:
         ]
 
 
-def recording_path(video: str, source: Source, data_dir: Path = DATA_DIR) -> Path:
+def recording_path(video: str, source: Source, data_dir: Path = IPN_DIR) -> Path:
     if source not in SOURCES:
         raise ValueError(f"source must be one of {SOURCES}, got {source!r}")
     return data_dir / "processed" / source / f"{video}.npz"
 
 
-def video_index_path(data_dir: Path = DATA_DIR) -> Path:
+def video_index_path(data_dir: Path = IPN_DIR) -> Path:
     return data_dir / "processed" / "videos.csv"
 
 
-def save_recording(rec: Recording, source: Source, data_dir: Path = DATA_DIR) -> None:
+def save_recording(rec: Recording, source: Source, data_dir: Path = IPN_DIR) -> None:
     """Write a Recording atomically, so an interrupted run never leaves a half-written file."""
     path = recording_path(rec.video, source, data_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -180,7 +180,7 @@ def save_recording(rec: Recording, source: Source, data_dir: Path = DATA_DIR) ->
         raise
 
 
-def save_video_index(videos: list[VideoInfo], data_dir: Path = DATA_DIR) -> None:
+def save_video_index(videos: list[VideoInfo], data_dir: Path = IPN_DIR) -> None:
     path = video_index_path(data_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="") as f:

@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from gesture.config import DATA_DIR
+from gesture.config import IPN_DIR, ZENODO_DIR
 from gesture.data.recording import Source
 
 
@@ -35,7 +35,7 @@ class Dataset:
 
 IPN = Dataset(
     "ipn",
-    DATA_DIR,
+    IPN_DIR,
     # Order and descriptions of IPN HandS ``annotations/classes.txt``, whose ids index this order
     # (checked on conversion by `gesture.data.ipn_hands.convert`).
     {"NOG": "Non-gesture", "P1F": "Pointing with one finger", "P2F": "Pointing with two fingers",
@@ -48,7 +48,7 @@ IPN = Dataset(
 
 ZENODO = Dataset(
     "zenodo",
-    DATA_DIR / "zenodo",
+    ZENODO_DIR,
     # Zenodo record 16040322 (Porcu, Floris, Atzori; CC BY 4.0) names its classes only class_01 ..
     # class_27. Descriptions are our reading of contact sheets from 37 clips: classes 1-25 match
     # NVGesture's vocabulary in order (9 and 10 medium confidence); 26 and 27 are not NVGesture.
@@ -75,6 +75,17 @@ if len(set(ALL_CODES)) != len(ALL_CODES):
     raise RuntimeError("class codes must be unique across datasets")
 _DATASET_OF = {code: d for d in DATASETS.values() for code in d.classes}
 BACKGROUND_CODES: frozenset[str] = frozenset(d.background for d in DATASETS.values() if d.background)
+
+
+def dataset_dir(name: str, data_dirs: Mapping[str, Path] | None = None) -> Path:
+    """Folder of dataset ``name``: ``data_dirs[name]`` if given (tests use temporary folders), else the table's."""
+    return Path(data_dirs[name]) if data_dirs and name in data_dirs else DATASETS[name].data_dir
+
+
+def datasets_of(codes) -> list[str]:
+    """Names of the datasets defining any of ``codes``, in table order."""
+    names = {dataset_of(c).name for c in codes}
+    return [name for name in DATASETS if name in names]
 
 
 def dataset_of(code: str) -> Dataset:
