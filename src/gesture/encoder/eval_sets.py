@@ -4,7 +4,7 @@ Sets are generated from a run's settings. For each dataset with trained gestures
 ``val/<dataset>/trained/{same,different}`` and for each dataset with held-out gestures
 ``val/<dataset>/heldout/{same,different}``, all on that dataset's validation subjects, with the
 demo (support) and repeat (query) from the same or from different people. ``fit`` is a frozen
-sample of the run's own training task (training subjects, its sampler and augmentation), which
+sample of the run's own training task (training subjects and its sampler), which
 measures how well it fits what it trains on. Test-subject copies (``test/ipn/...``; Zenodo has no
 test split) are only built when asked for, so routine reports never choose designs on test subjects.
 
@@ -32,7 +32,7 @@ import numpy as np
 
 from gesture.data.datasets import DATASETS, dataset_of
 from gesture.encoder.sampler import Episode, EpisodeSampler, MixedSampler, People, RecordingPool
-from gesture.encoder.settings import NO_AUGMENTATION, EncoderSettings
+from gesture.encoder.settings import EncoderSettings
 
 TEST_DATASETS = ("ipn",)  # datasets with a test split
 
@@ -46,7 +46,6 @@ class EvalSet:
     gestures: ``"trained"`` or ``"heldout"`` (the run's codes of that kind in ``dataset``).
     query_subject: Whose instance a query is, relative to its support's subject.
     all_way: Every gesture in each episode; otherwise the run's ``episode_gestures``.
-    augmented: Keep the run's synthetic classes (drift, roll) and training augmentation (only ``fit``).
     episodes: Number of episodes.
     """
 
@@ -56,7 +55,6 @@ class EvalSet:
     gestures: Literal["trained", "heldout"]
     query_subject: Literal["any", "same", "different"]
     all_way: bool = True
-    augmented: bool = False
     episodes: int = 500
 
     @property
@@ -65,9 +63,8 @@ class EvalSet:
 
 
 def fit_set(settings: EncoderSettings) -> EvalSet:
-    """The run's training task, frozen: its people, gestures, query rule, episode size, synthetic
-    classes and augmentation."""
-    return EvalSet("fit", "train", None, "trained", settings.query_subject, all_way=False, augmented=True)
+    """The run's training task, frozen: its people, gestures, query rule and episode size."""
+    return EvalSet("fit", "train", None, "trained", settings.query_subject, all_way=False)
 
 
 def _codes(settings: EncoderSettings, dataset: str, gestures: str) -> tuple[str, ...]:
@@ -101,10 +98,9 @@ def episode_settings(eval_set: EvalSet, settings: EncoderSettings) -> EncoderSet
         return dataclasses.replace(settings, query_subject=eval_set.query_subject)
     gestures = _codes(settings, eval_set.dataset, eval_set.gestures)
     held_out = tuple(c for c in settings.heldout_gestures if c not in gestures)
-    synthetic = {} if eval_set.augmented else dict(drift_directions=0, roll_degrees=(), **NO_AUGMENTATION)
     return dataclasses.replace(
         settings, train_gestures=gestures, heldout_gestures=held_out, query_subject=eval_set.query_subject,
-        episode_gestures=len(gestures) if eval_set.all_way else settings.episode_gestures, **synthetic)
+        episode_gestures=len(gestures) if eval_set.all_way else settings.episode_gestures)
 
 
 def sample_episodes(eval_set: EvalSet, settings: EncoderSettings, pool: RecordingPool) -> list[Episode]:

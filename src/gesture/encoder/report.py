@@ -46,13 +46,8 @@ def read_csv(path: Path) -> list[dict]:
 
 
 def label_order(labels) -> list[str]:
-    """Gestures in class-code order, each followed by its synthetic variants (``+drift<angle>``,
-    then ``+roll<degrees>``), each kind by its number."""
-    def key(label):
-        base, _, variant = label.partition("+")
-        kind = next((k for k in ("drift", "roll") if variant.startswith(k)), "")
-        return ALL_CODES.index(base), ("", "drift", "roll").index(kind), float(variant[len(kind):] or 0)
-    return sorted(set(labels), key=key)
+    """Gestures in class-code order."""
+    return sorted(set(labels), key=ALL_CODES.index)
 
 
 def accuracy(rows) -> float:

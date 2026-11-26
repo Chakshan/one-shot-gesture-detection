@@ -43,7 +43,7 @@ from gesture.encoder.models import build_model
 from gesture.encoder.models.conv import ConvSettings
 from gesture.encoder.presets import gestures
 from gesture.encoder.sampler import Episode, MixedSampler, RecordingPool
-from gesture.encoder.settings import AUGMENTATIONS, EncoderSettings, augmentation
+from gesture.encoder.settings import EncoderSettings
 
 RUNS_DIR = REPO_ROOT / "runs"
 
@@ -193,12 +193,8 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=TrainSettings.seed)
     parser.add_argument("--background-weight", type=float, default=TrainSettings.background_weight)
     parser.add_argument("--steps", type=int, default=TrainSettings.steps)
-    parser.add_argument("--drift-directions", type=int, default=EncoderSettings.drift_directions)
     parser.add_argument("--episode-gestures", type=int, default=EncoderSettings.episode_gestures)
     parser.add_argument("--query-subject", choices=("any", "same", "different"), default=EncoderSettings.query_subject)
-    parser.add_argument("--roll-degrees", type=float, nargs="*", default=list(EncoderSettings.roll_degrees),
-                        help="synthetic roll classes, e.g. --roll-degrees 60 -60")
-    parser.add_argument("--augment", default="", help=f"training augmentation: 'all' or a comma list of {list(AUGMENTATIONS)}")
     parser.add_argument("--width", type=int, default=ConvSettings.width)
     parser.add_argument("--dropout", type=float, default=ConvSettings.dropout)
     parser.add_argument("--pooling", choices=("mean", "segments", "flatten"), default=ConvSettings.pooling)
@@ -210,9 +206,8 @@ def main() -> None:
                        weight_decay=args.weight_decay)
     model = ConvSettings(width=args.width, dropout=args.dropout, pooling=args.pooling, segments=args.segments)
     settings = EncoderSettings(train_gestures=gestures(args.gestures), heldout_gestures=gestures(args.heldout),
-                               drift_directions=args.drift_directions, episode_gestures=args.episode_gestures,
-                               query_subject=args.query_subject, roll_degrees=tuple(args.roll_degrees),
-                               model=model, **augmentation(args.augment))
+                               episode_gestures=args.episode_gestures, query_subject=args.query_subject,
+                               model=model)
     print(f"{settings}\n{ts}\ndevice {default_device()}")
     train(settings, ts, RUNS_DIR / args.name)
 

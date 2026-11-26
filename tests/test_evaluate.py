@@ -113,18 +113,3 @@ def test_evaluate_report_and_baseline_cache(tmp_path, tiny_run, monkeypatch):
 def test_report_without_evaluation(tiny_run):
     run, _ = tiny_run
     assert (report_run(run) / "curves.png").exists()
-
-
-def test_only_fit_sees_augmentation_and_synthetic_classes():
-    settings = dataclasses.replace(MIXED, roll_degrees=(60.0,), drift_directions=2, augment_noise=0.01,
-                                   augment_rotation_degrees=20.0)
-    for s in standard_sets(settings, test=True):
-        es = episode_settings(s, settings)
-        kept = (es.roll_degrees, es.drift_directions, es.augment_noise, es.augment_rotation_degrees)
-        assert kept == ((60.0,), 2, 0.01, 20.0) if s.name == "fit" else kept == ((), 0, 0.0, 0.0), s.name
-
-
-def test_label_order_with_synthetic_variants():
-    from gesture.encoder.report import label_order
-    labels = ["C2F", "C1F+roll-60", "C1F+drift90", "C1F", "C1F+roll+60", "C1F+drift0", "Z05"]
-    assert label_order(labels) == ["C1F", "C1F+drift0", "C1F+drift90", "C1F+roll-60", "C1F+roll+60", "C2F", "Z05"]

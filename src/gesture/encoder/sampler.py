@@ -28,28 +28,6 @@ of the evaluation protocol with the same person's repeats of that gesture in the
   110 min of non-gesture footage; windows passing the
   presence bar come from 948 / 475 / 336 distinct segments at 1 / 2 / 3 s. Pointing is never
   background here, so false positives during pointing should be checked at evaluation.
-- Optional synthetic drift classes (``drift_directions``, off by default; `add_drift`): each
-  training gesture also appears with a steady wrist drift in one of several directions, each a
-  separate class. Motivation: the training gestures barely move the wrist and never differ by
-  direction (median wrist travel within the window 0.74-1.03 hand sizes), while three held-out
-  throws travel 1.43-1.58 and differ mainly by direction; trained on them alone (10k steps, L_proto
-  only), held-out 5-way validation accuracy stayed at the untrained level (0.805 vs 0.818) while
-  accuracy on the training gestures for new people rose 0.64 -> 0.91, and zeroing the movement
-  features changed it by under 2 points. With 4 drift directions: 0.823 at the end, 0.862 at best
-  (step 3000; proto_only's best was 0.818), DTW on the same episodes 0.939. At most a modest gain,
-  and within initialization noise: five untrained inits score 0.818-0.846 on the same episodes. The
-  drift is linear over the whole window, unlike a real throw's brief flick.
-- Optional synthetic roll classes (``roll_degrees``, off by default; `add_roll`): each training
-  gesture also appears with its hand turning in the image plane over the window, each angle a
-  separate class. Motivation: the IPN throws turn the hand (median in-plane roll over a segment:
-  TDN 134 deg, TLT 72 deg; the palm flips side in 69% / 85% of their segments) while no trained
-  gesture of either dataset does (7-41 deg; flips 0-8%, except three Zenodo classes at 43-57%).
-- Optional training augmentation (``augment_*``, off by default; `augment`; named ranges with their
-  evidence in `gesture.encoder.settings.AUGMENTATIONS`): every encoder variant fit its training
-  task by step 500 (``fit`` 0.99-1.00, including 9- and 19-way episodes and cross-person queries),
-  suggesting it memorizes about 50 instances per Zenodo class. Window span changes apply to
-  gesture windows only, since a longer background window could leave its non-gesture segment.
-  Evaluation sets never use either (`gesture.encoder.eval_sets.episode_settings`).
 """
 
 import dataclasses
@@ -62,7 +40,7 @@ import numpy as np
 
 from gesture.config import FPS
 from gesture.data.datasets import BACKGROUND_CODES, DATASETS, dataset_dir, dataset_of, datasets_of
-from gesture.data.features import MOVEMENT, SHAPE, windows
+from gesture.data.features import windows
 from gesture.data.recording import Recording, Source, list_videos, load_recording
 from gesture.encoder.settings import EncoderSettings
 from gesture.evaluation import recent_presence, split_subjects
@@ -204,15 +182,10 @@ class EpisodeSampler:
 
     def sample(self) -> Episode:
         s = self.settings
-        # A class is (code, None), (code, ("drift", k)) or (code, ("roll", degrees)).
-        classes = [(code, None) for code in s.train_gestures] + [
-            (code, ("drift", k)) for code in s.train_gestures for k in range(s.drift_directions)] + [
-            (code, ("roll", d)) for code in s.train_gestures for d in s.roll_degrees]
-        picked = [classes[i] for i in self.rng.choice(len(classes), s.episode_gestures, replace=False)]
-        names = tuple(code if v is None else f"{code}+drift{360 * v[1] // s.drift_directions}" if v[0] == "drift"
-                      else f"{code}+roll{v[1]:+g}" for code, v in picked)
+        names = tuple(s.train_gestures[i] for i in self.rng.choice(len(s.train_gestures), s.episode_gestures,
+                                                                      replace=False))
         support_src, query_src = [], []
-        for code, _ in picked:
+        for code in names:
             (si, sa, sb), (qi, _, qb) = self._support_and_query(code)
             seconds = min(s.window_headroom * (sb - sa) / FPS, s.max_window_s)
             support_src.append((si, sb, seconds))
@@ -221,10 +194,6 @@ class EpisodeSampler:
         for _ in range(s.background_windows):
             seconds = self._pick(support_src)[2]
             background_src.append((*self._background_end(seconds), seconds))
-        if s.augment_span != (1.0, 1.0):  # gesture windows only: a longer background window could leave its segment
-            for sources in (support_src, query_src):
-                factors = self.rng.uniform(*s.augment_span, len(sources))
-                sources[:] = [(i, end, min(sec * f, s.max_window_s)) for (i, end, sec), f in zip(sources, factors)]
 
         def featurize(recs, sources):
             feats, masks = zip(*(windows(recs[i], np.array([end]), sec) for i, end, sec in sources))
@@ -234,18 +203,6 @@ class EpisodeSampler:
         support, support_mask, support_sources = featurize(self.recs, support_src)
         query, query_mask, query_sources = featurize(self.recs, query_src)
         background, background_mask, background_sources = featurize(self.bg_recs, background_src)
-        if s.drift_directions:
-            angles = np.array([2 * np.pi * v[1] / s.drift_directions if v and v[0] == "drift" else np.nan
-                               for _, v in picked])
-            for feats, mask in ((support, support_mask), (query, query_mask)):  # independent distances
-                distances = self.rng.uniform(*s.drift_hand_sizes, len(picked))
-                add_drift(feats, mask, angles, distances)
-        if s.roll_degrees:
-            degrees = np.array([v[1] if v and v[0] == "roll" else np.nan for _, v in picked])
-            for feats, mask in ((support, support_mask), (query, query_mask)):
-                add_roll(feats, mask, degrees)
-        for feats, mask in ((support, support_mask), (query, query_mask), (background, background_mask)):
-            augment(feats, mask, s, self.rng)
         return Episode(names, support, support_mask, query, query_mask, background, background_mask,
                        support_sources, query_sources, background_sources)
 
@@ -266,7 +223,7 @@ class MixedSampler:
         self.samplers: dict[str, EpisodeSampler] = {}
         for name in datasets_of(settings.train_gestures):
             codes = tuple(c for c in settings.train_gestures if dataset_of(c).name == name)
-            if len(codes) * (1 + settings.drift_directions + len(settings.roll_degrees)) < settings.episode_gestures:
+            if len(codes) < settings.episode_gestures:
                 raise ValueError(f"{name} has {len(codes)} training gestures, fewer than an episode's "
                                  f"{settings.episode_gestures}")
             self.samplers[name] = EpisodeSampler(recordings[name], dataclasses.replace(settings, train_gestures=codes),
@@ -279,77 +236,3 @@ class MixedSampler:
         names = list(self.samplers)
         name = names[0] if len(names) == 1 else names[self.choice_rng.choice(len(names), p=self.weights)]
         return self.samplers[name].sample()
-
-
-def add_drift(features: np.ndarray, mask: np.ndarray, angles: np.ndarray, distances: np.ndarray) -> None:
-    """Add a steady wrist drift to windows in place: ``distances[i]`` hand sizes over the window in
-    direction ``angles[i]`` (radians in image coordinates; NaN = no drift).
-
-    Only the movement columns of frames with a hand change, and movement stays relative to the
-    window's first hand frame (where it remains 0). Shape and size are unaffected by moving the
-    whole hand.
-    """
-    for i, (angle, distance) in enumerate(zip(angles, distances)):
-        if np.isnan(angle) or not mask[i].any():
-            continue
-        ramp = np.linspace(0.0, distance, features.shape[1])
-        ramp = ramp - ramp[np.argmax(mask[i])]
-        step = np.outer(ramp, [np.cos(angle), np.sin(angle)]).astype(features.dtype)
-        features[i, mask[i], MOVEMENT] += step[mask[i]]
-
-
-def _rotate(xy: np.ndarray, radians: np.ndarray) -> np.ndarray:
-    """Rotate ``(x, y)`` pairs ``[..., 2]`` by ``radians``, which broadcasts against ``xy[..., 0]``
-    (e.g. ``[T, 1]`` for one angle per frame of ``[T, k, 2]``), in image coordinates."""
-    c, s = np.cos(radians), np.sin(radians)
-    x, y = xy[..., 0], xy[..., 1]
-    return np.stack([c * x - s * y, s * x + c * y], -1).astype(xy.dtype)
-
-
-def add_roll(features: np.ndarray, mask: np.ndarray, degrees: np.ndarray) -> None:
-    """Turn the hand in the image plane over the window, in place: its shape rotates about the wrist
-    by ``degrees[i] * r`` at window frame ``t``, ``r`` rising linearly over the window from 0 at the
-    first hand frame (NaN = no roll). Movement and size are unchanged: the hand turns where it is,
-    as IPN's TDN does (median +76 deg with little wrist travel).
-    """
-    for i, deg in enumerate(degrees):
-        if np.isnan(deg) or not mask[i].any():
-            continue
-        ramp = np.linspace(0.0, 1.0, features.shape[1])
-        ramp = ramp - ramp[np.argmax(mask[i])]
-        shape = features[i, :, SHAPE].reshape(features.shape[1], -1, 2)
-        rotated = _rotate(shape, np.deg2rad(deg) * ramp[:, None])
-        features[i, mask[i], SHAPE] = rotated.reshape(features.shape[1], -1)[mask[i]]
-
-
-def augment(features: np.ndarray, mask: np.ndarray, settings: EncoderSettings, rng: np.random.Generator) -> None:
-    """Apply the enabled training augmentations of ``settings`` to windows in place, each window
-    drawn independently, in this order: in-plane rotation (shape and movement turn together, as
-    for a rolled camera), movement scale, landmark noise. Only frames with a hand change; disabled
-    augmentations draw no random numbers, so with all of them off episodes are unchanged.
-
-    Noise acts as on the landmarks before features: every landmark (wrist included) gets Gaussian
-    noise of ``sigma`` hand sizes, ``sigma`` drawn per window from ``[0, augment_noise]``, so a shape
-    value gets its landmark's noise minus the wrist's, and movement the wrist's minus its value at the
-    reference frame. Noise in the hand size itself is ignored.
-    """
-    s = settings
-    n, frames = features.shape[:2]
-    for i in range(n):
-        m = mask[i]
-        if not m.any():
-            continue
-        shape = features[i, :, SHAPE].reshape(frames, -1, 2)
-        move = features[i, :, MOVEMENT]
-        if s.augment_rotation_degrees:
-            angle = np.deg2rad(rng.uniform(-s.augment_rotation_degrees, s.augment_rotation_degrees))
-            shape, move = _rotate(shape, np.array(angle)), _rotate(move[:, None], np.array(angle))[:, 0]
-        if s.augment_movement_scale != (1.0, 1.0):
-            move = move * rng.uniform(*s.augment_movement_scale)
-        if s.augment_noise:
-            sigma = rng.uniform(0.0, s.augment_noise)
-            wrist = rng.normal(0.0, sigma, (frames, 2))
-            shape = shape + rng.normal(0.0, sigma, shape.shape) - wrist[:, None, :]
-            move = move + wrist - wrist[np.argmax(m)]
-        features[i, m, SHAPE] = shape.reshape(frames, -1)[m].astype(features.dtype)
-        features[i, m, MOVEMENT] = move[m].astype(features.dtype)
