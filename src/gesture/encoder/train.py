@@ -6,15 +6,14 @@ stay per episode, see `gesture.encoder.losses`), with AdamW and a cosine learnin
 Episodes come from a `gesture.encoder.sampler.MixedSampler` (one dataset per episode).
 
 Every ``validate_every`` steps it saves a checkpoint and logs, on fixed episode sets
-(`gesture.encoder.eval_sets.logged_sets`, independent of the training seed): ``fit`` (the training
-task, frozen, scored in eval mode, so unlike the ``train_*`` batch averages it is comparable with
-validation) and every held-out cross-person validation set (held-out gestures on a dataset's
-validation subjects; IPN's use the evaluated gestures' labels on training-split subjects, the same
-mild leak as tuning DTW's threshold on training subjects). Columns are ``<set>_<score>`` with the
-set name's slashes as underscores (``fit_accuracy``, ``val_ipn_heldout_different_accuracy``); the
-set names are listed in ``settings.json`` under ``logged_sets``. Scores: the losses, 1-shot
-accuracy (the query's nearest prototype is its own) and background rejection (share of background
-windows at least ``margin`` from every prototype). Fuller scoring of checkpoints is
+(`gesture.encoder.eval_sets.logged_sets`, independent of the training seed): ``fit/<dataset>``
+(the training task, frozen, scored in eval mode, so unlike the ``train_*`` batch averages it is
+comparable with validation) and ``val/asl/20way`` (unseen ASL signs on validation signers, which
+picks the checkpoint). Columns are ``<set>_<score>`` with the set name's slashes as underscores
+(``fit_asl_accuracy``, ``val_asl_20way_accuracy``); the set names are listed in ``settings.json``
+under ``logged_sets``. Scores: the prototype loss and 1-shot accuracy (the query's nearest
+prototype is its own); the background loss is logged only for training batches (``train_bg``),
+since evaluation episodes have no background windows. Fuller scoring of checkpoints is
 `gesture.encoder.evaluate`.
 
 Run ``uv run python -m gesture.encoder.train <run> --gestures <preset> [--seed N] [--background-weight 0]``
@@ -37,7 +36,7 @@ import torch
 
 from gesture.config import REPO_ROOT
 from gesture.data.recording import Source
-from gesture.encoder.eval_sets import logged_sets, sample_episodes
+from gesture.encoder.eval_sets import check_unseen, logged_sets
 from gesture.encoder.losses import background_loss, prototype_loss, squared_distances
 from gesture.encoder.models import build_model
 from gesture.encoder.models.conv import ConvSettings
@@ -89,20 +88,17 @@ def embed(model: torch.nn.Module, batch: dict[str, torch.Tensor]) -> tuple[torch
     masks = torch.cat([batch[f"{p}_mask"].flatten(0, 1) for p in parts])
     z = model(feats, masks)
     sizes = [e * n for e, n in shapes]
-    return tuple(chunk.reshape(*shape, -1) for chunk, shape in zip(torch.split(z, sizes), shapes))
+    return tuple(chunk.reshape(*shape, z.shape[-1]) for chunk, shape in zip(torch.split(z, sizes), shapes))
 
 
 @torch.no_grad()
 def validate(model: torch.nn.Module, batch: dict[str, torch.Tensor], ts: TrainSettings) -> dict[str, float]:
     model.eval()
-    support, query, background = embed(model, batch)
+    support, query, _ = embed(model, batch)
     labels = torch.arange(support.shape[1], device=support.device)
-    nearest_bg = squared_distances(background, support).min(-1).values
     return {
         "proto": prototype_loss(support, query, ts.temperature).item(),
-        "bg": background_loss(support, background, ts.margin).item(),
         "accuracy": (squared_distances(query, support).argmin(-1) == labels).float().mean().item(),
-        "rejection": (nearest_bg >= ts.margin).float().mean().item(),
     }
 
 
@@ -134,22 +130,23 @@ def train(settings: EncoderSettings, ts: TrainSettings, run_dir: Path, source: S
     ``data_dirs`` overrides dataset folders (`gesture.data.datasets.dataset_dir`)."""
     device = device or default_device()
     run_dir.mkdir(parents=True)
-    logged = logged_sets(settings)
+    logged = logged_sets(settings, data_dirs)
+    check_unseen(settings, logged)
     config = {"settings": dataclasses.asdict(settings), "model_type": type(settings.model).__name__,
               "train_settings": dataclasses.asdict(ts), "logged_sets": [s.name for s in logged]}
     (run_dir / "settings.json").write_text(json.dumps(config, indent=2))
 
     torch.manual_seed(ts.seed)
     pool = RecordingPool(settings, source, data_dirs)
-    sampler = MixedSampler(pool.training(), settings, ts.seed, pool.background("train"))
-    batches = {s.name.replace("/", "_"): to_tensors(sample_episodes(
-        dataclasses.replace(s, episodes=ts.validation_episodes), settings, pool), device) for s in logged}
+    sampler = MixedSampler(pool.training(), settings, ts.seed, pool.background())
+    batches = {s.name.replace("/", "_"): to_tensors(s.sample_episodes(pool, settings, ts.validation_episodes), device)
+               for s in logged}
 
     model = build_model(settings.model).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=ts.learning_rate, weight_decay=ts.weight_decay)
     schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=ts.steps)
 
-    scores = ("proto", "bg", "accuracy", "rejection")
+    scores = ("proto", "accuracy")
     fields = ["step", "train_proto", "train_bg", *(f"{p}_{s}" for p in batches for s in scores), "seconds"]
     with open(run_dir / "metrics.csv", "w", newline="") as f:
         csv.writer(f).writerow(fields)
@@ -188,8 +185,7 @@ def train(settings: EncoderSettings, ts: TrainSettings, run_dir: Path, source: S
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("name", help="run name: output goes to runs/<name>/")
-    parser.add_argument("--gestures", default="ipn7", help="training gestures: a preset or presets joined by +")
-    parser.add_argument("--heldout", default="heldout", help="held-out gestures: a preset or presets joined by +")
+    parser.add_argument("--gestures", default="asl_train", help="training gestures: a preset or presets joined by +")
     parser.add_argument("--seed", type=int, default=TrainSettings.seed)
     parser.add_argument("--background-weight", type=float, default=TrainSettings.background_weight)
     parser.add_argument("--steps", type=int, default=TrainSettings.steps)
@@ -205,7 +201,7 @@ def main() -> None:
     ts = TrainSettings(background_weight=args.background_weight, steps=args.steps, seed=args.seed,
                        weight_decay=args.weight_decay)
     model = ConvSettings(width=args.width, dropout=args.dropout, pooling=args.pooling, segments=args.segments)
-    settings = EncoderSettings(train_gestures=gestures(args.gestures), heldout_gestures=gestures(args.heldout),
+    settings = EncoderSettings(train_gestures=gestures(args.gestures),
                                episode_gestures=args.episode_gestures, query_subject=args.query_subject,
                                model=model)
     print(f"{settings}\n{ts}\ndevice {default_device()}")

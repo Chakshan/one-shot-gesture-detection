@@ -34,16 +34,16 @@ import dataclasses
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, NamedTuple
+from typing import NamedTuple
 
 import numpy as np
 
 from gesture.config import FPS
 from gesture.data.datasets import BACKGROUND_CODES, DATASETS, dataset_dir, dataset_of, datasets_of
-from gesture.data.features import windows
+from gesture.data.features import NUM_FEATURES, WINDOW_FRAMES, windows
 from gesture.data.recording import Recording, Source, list_videos, load_recording
 from gesture.encoder.settings import EncoderSettings
-from gesture.evaluation import recent_presence, split_subjects
+from gesture.evaluation import recent_presence
 
 MAX_TRIES = 1000
 
@@ -74,54 +74,42 @@ class Episode:
     background_sources: tuple[WindowSource, ...]
 
 
-People = Literal["train", "val", "test"]
-"""``"train"``: a dataset's training-split subjects minus its validation subjects; ``"val"``: those
-validation subjects; ``"test"``: its test split (IPN's official one; Zenodo has none)."""
-
-
-def validation_subjects(settings: EncoderSettings, dataset: str,
-                        data_dirs: Mapping[str, Path] | None = None) -> list[str]:
-    """``dataset``'s training-split subjects held out for validation, chosen with ``validation_seed``."""
-    counts = dict(settings.validation_subjects)
-    if dataset not in counts:
-        raise ValueError(f"no validation subject count for dataset {dataset!r} in {settings.validation_subjects}")
-    rng = np.random.default_rng(settings.validation_seed)
-    train = split_subjects("train", dataset_dir(dataset, data_dirs))
-    return sorted(rng.choice(train, counts[dataset], replace=False).tolist())
-
-
-def people_recordings(settings: EncoderSettings, dataset: str, people: People, source: Source = "raw",
-                      data_dirs: Mapping[str, Path] | None = None) -> list[Recording]:
-    """Recordings of one group of ``dataset``'s people (see `People`), in video-name order."""
-    folder = dataset_dir(dataset, data_dirs)
-    held_out = set(validation_subjects(settings, dataset, data_dirs)) if people != "test" else set()
-    keep = {"train": lambda v: v.split == "train" and v.subject not in held_out,
-            "val": lambda v: v.subject in held_out,
-            "test": lambda v: v.split == "test"}[people]
-    return [load_recording(v.video, source, folder) for v in list_videos(folder) if keep(v)]
+def dataset_subjects(dataset: str, split: str | None = None,
+                     data_dirs: Mapping[str, Path] | None = None) -> tuple[str, ...]:
+    """Sorted subjects of ``dataset``'s videos whose index split is ``split`` (None: every split).
+    The split column of each dataset's video index is the only record of who is trained on and who
+    is held out (`gesture.data.recording.VideoInfo`)."""
+    videos = list_videos(dataset_dir(dataset, data_dirs))
+    return tuple(sorted({v.subject for v in videos if split is None or v.split == split}))
 
 
 class RecordingPool:
-    """Loads each (dataset, people) group of recordings once, for training and evaluation."""
+    """Loads each (dataset, subjects) group of recordings once, for training and evaluation."""
 
     def __init__(self, settings: EncoderSettings, source: Source = "raw",
                  data_dirs: Mapping[str, Path] | None = None) -> None:
         self.settings, self.source, self.data_dirs = settings, source, data_dirs
-        self._cache: dict[tuple[str, People], list[Recording]] = {}
+        self._cache: dict[tuple[str, tuple[str, ...]], list[Recording]] = {}
 
-    def get(self, dataset: str, people: People) -> list[Recording]:
-        if (dataset, people) not in self._cache:
-            self._cache[dataset, people] = people_recordings(self.settings, dataset, people, self.source,
-                                                             self.data_dirs)
-        return self._cache[dataset, people]
+    def get(self, dataset: str, subjects: Sequence[str]) -> list[Recording]:
+        """Recordings of ``subjects`` in ``dataset``, in video-name order."""
+        key = (dataset, tuple(sorted(subjects)))
+        if key not in self._cache:
+            folder, keep = dataset_dir(dataset, self.data_dirs), set(subjects)
+            self._cache[key] = [load_recording(v.video, self.source, folder)
+                                for v in list_videos(folder) if v.subject in keep]
+        return self._cache[key]
+
+    def split(self, dataset: str, split: str) -> list[Recording]:
+        return self.get(dataset, dataset_subjects(dataset, split, self.data_dirs))
 
     def training(self) -> dict[str, list[Recording]]:
-        """Training people's recordings of every dataset with training gestures."""
-        return {name: self.get(name, "train") for name in datasets_of(self.settings.train_gestures)}
+        """Training-split recordings of every dataset with training gestures."""
+        return {name: self.split(name, "train") for name in datasets_of(self.settings.train_gestures)}
 
-    def background(self, people: People) -> list[Recording]:
-        """Recordings of ``people`` from the datasets that have background footage (IPN)."""
-        return [r for d in DATASETS.values() if d.background for r in self.get(d.name, people)]
+    def background(self) -> list[Recording]:
+        """Training-split recordings of the datasets that have background footage (IPN)."""
+        return [r for d in DATASETS.values() if d.background for r in self.split(d.name, "train")]
 
 
 class EpisodeSampler:
@@ -137,9 +125,13 @@ class EpisodeSampler:
         s = settings
         self.supports: dict[str, list[tuple[int, int, int]]] = {}
         self.queries: dict[str, list[tuple[int, int, int]]] = {}
+        by_code: dict[str, list[tuple[int, int, int]]] = {code: [] for code in s.train_gestures}
+        for i, r in enumerate(self.recs):  # one pass over the recordings, in order, for every gesture
+            for label, (a, b) in zip(r.labels, r.bounds):
+                if label in by_code:
+                    by_code[label].append((i, int(a), int(b)))
         for code in s.train_gestures:
-            instances = [(i, int(a), int(b)) for i, r in enumerate(self.recs)
-                         for label, (a, b) in zip(r.labels, r.bounds) if label == code]
+            instances = by_code[code]
             self.supports[code] = [(i, a, b) for i, a, b in instances
                                    if self.recs[i].present[a:b].mean() >= s.min_support_presence]
             self.queries[code] = [(i, a, b) for i, a, b in instances if self._hand_at(self.recs[i], b)]
@@ -196,6 +188,8 @@ class EpisodeSampler:
             background_src.append((*self._background_end(seconds), seconds))
 
         def featurize(recs, sources):
+            if not sources:  # background_windows=0 (evaluation sets)
+                return (np.zeros((0, WINDOW_FRAMES, NUM_FEATURES), np.float32), np.zeros((0, WINDOW_FRAMES), bool), ())
             feats, masks = zip(*(windows(recs[i], np.array([end]), sec) for i, end, sec in sources))
             named = tuple(WindowSource(recs[i].video, end, sec) for i, end, sec in sources)
             return np.concatenate(feats), np.concatenate(masks), named

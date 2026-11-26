@@ -29,7 +29,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
 
-from gesture.data.datasets import ALL_CODES  # noqa: E402
+from gesture.data.datasets import ALL_CODES, dataset_of  # noqa: E402
 from gesture.encoder.settings import EncoderSettings  # noqa: E402
 from gesture.encoder.train import RUNS_DIR, TrainSettings  # noqa: E402
 
@@ -106,7 +106,7 @@ def changed_settings(config: dict) -> list[str]:
     for group in ("settings", "train_settings"):
         values, base = dict(config[group]), dict(defaults[group])
         if group == "settings":
-            values.pop("train_gestures"), values.pop("heldout_gestures")
+            values.pop("train_gestures")
             values |= {f"model.{k}": v for k, v in values.pop("model").items()}
             base |= {f"model.{k}": v for k, v in base.pop("model").items()}
         out += [f"{k} {v}" for k, v in values.items() if base.get(k) != v]
@@ -116,8 +116,8 @@ def changed_settings(config: dict) -> list[str]:
 def summary_markdown(run: str, step: str, config: dict, res: Results) -> str:
     s = config["settings"]
     lines = [f"# {run}, {step}", "",
-             f"Training gestures {', '.join(s['train_gestures'])}; "
-             f"held out {', '.join(s['heldout_gestures'])}. "
+             f"Trained on {len(s['train_gestures'])} gestures "
+             f"({', '.join(sorted({dataset_of(c).name for c in s['train_gestures']}))}). "
              f"Changed from the defaults: {'; '.join(changed_settings(config)) or 'nothing'}.", "",
              "Accuracy = share of queries whose nearest support is their own gesture. Gain = encoder minus the "
              f"untrained mean ({len(res.untrained)} seeds; their range is the initialization noise). "

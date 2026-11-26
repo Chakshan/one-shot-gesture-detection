@@ -1,12 +1,14 @@
 """Score a checkpoint and the baselines on every standard episode set; write one row per query.
 
 Run ``uv run python -m gesture.encoder.evaluate <run> [--step N] [--test]`` (default: the last
-checkpoint; ``--test`` adds the test-subject sets). Output goes to ``runs/<run>/eval/step_N/``:
+checkpoint; ``--test`` adds the test and transfer sets). Sets: the run's ``fit`` sets and
+`gesture.encoder.eval_sets.standard_sets`. Output goes to ``runs/<run>/eval/step_N/``:
 
 - ``predictions.csv``: per set, method, episode and query: the true and predicted gesture, the
   distance to its own support and to the nearest other support.
-- ``sets.csv``: per set: people, gestures, query rule, way, episodes and distinct support-query
-  pairs (episodes reuse instances, so pairs, not queries, bound how much a number can be trusted).
+- ``sets.csv``: per set: dataset, number of subjects and gestures, way, episodes and distinct
+  support-query pairs (episodes reuse instances, so pairs, not queries, bound how much a number can
+  be trusted).
 
 Methods: ``encoder`` (the checkpoint) and the baselines, scored on the same episodes: ``raw``
 (squared differences frame by frame: how easy the set is), ``dtw`` (`gesture.dtw.dtw_distance` on
@@ -30,7 +32,7 @@ import torch
 
 from gesture.data.recording import Source
 from gesture.dtw import dtw_distance
-from gesture.encoder.eval_sets import EvalSet, episode_settings, sample_episodes, standard_sets
+from gesture.encoder.eval_sets import EvalSet, check_unseen, episode_settings, fit_sets, standard_sets
 from gesture.encoder.models import build_model
 from gesture.encoder.sampler import Episode, RecordingPool
 from gesture.encoder.settings import EncoderSettings
@@ -113,9 +115,8 @@ def baseline_rows(eval_set: EvalSet, settings: EncoderSettings, episodes: Sequen
 
 def set_summary(eval_set: EvalSet, episodes: Sequence[Episode]) -> dict:
     pairs = {(s, q) for e in episodes for s, q in zip(e.support_sources, e.query_sources)}
-    return {"set": eval_set.name, "people": eval_set.people, "dataset": eval_set.dataset or "all",
-            "gestures": eval_set.gestures,
-            "query_subject": eval_set.query_subject, "way": len(episodes[0].gestures), "episodes": len(episodes),
+    return {"set": eval_set.name, "dataset": eval_set.dataset, "subjects": len(eval_set.subjects),
+            "gestures": len(eval_set.gestures), "way": eval_set.ways, "episodes": len(episodes),
             "queries": sum(len(e.gestures) for e in episodes), "distinct_pairs": len(pairs)}
 
 
@@ -147,10 +148,10 @@ def evaluate_run(run_dir: Path, step: int | None = None, test: bool = False, sou
     model, settings = load_checkpoint(checkpoint, device)
     predictions, summaries = [], []
     pool = RecordingPool(settings, source, data_dirs)
-    for eval_set in standard_sets(settings, test):
-        if episodes is not None:
-            eval_set = dataclasses.replace(eval_set, episodes=episodes)
-        eps = sample_episodes(eval_set, settings, pool)
+    sets = fit_sets(settings, data_dirs) + standard_sets(data_dirs, test)
+    check_unseen(settings, sets)
+    for eval_set in sets:
+        eps = eval_set.sample_episodes(pool, settings, *(() if episodes is None else (episodes,)))
         predictions += prediction_rows(eval_set.name, "encoder", eps, encoder_distances(model, eps, device))
         predictions += baseline_rows(eval_set, settings, eps, source, cache_dir, device)
         summaries.append(set_summary(eval_set, eps))
@@ -165,7 +166,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("run", help="run name (runs/<run>/)")
     parser.add_argument("--step", type=int, help="checkpoint step (default: the last)")
-    parser.add_argument("--test", action="store_true", help="also score the test-subject sets")
+    parser.add_argument("--test", action="store_true", help="also score the test and transfer sets")
     args = parser.parse_args()
     print(evaluate_run(RUNS_DIR / args.run, args.step, args.test))
 

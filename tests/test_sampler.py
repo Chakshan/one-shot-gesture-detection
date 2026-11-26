@@ -3,7 +3,7 @@ import pytest
 
 from gesture.config import FPS
 from gesture.data.recording import Recording, VideoInfo, save_recording, save_video_index
-from gesture.encoder.sampler import EpisodeSampler, MixedSampler, people_recordings, validation_subjects
+from gesture.encoder.sampler import EpisodeSampler, MixedSampler, RecordingPool, dataset_subjects
 from gesture.encoder.settings import EncoderSettings
 from gesture.evaluation import recent_presence
 
@@ -98,27 +98,26 @@ def test_same_seed_same_episode():
         np.testing.assert_array_equal(x.query, y.query)
 
 
-def test_validation_subjects_are_excluded(tmp_path):
+def test_subjects_and_recordings_come_from_the_index_split(tmp_path):
     videos = []
-    for k in range(8):
-        split = "test" if k >= 6 else "train"
+    for k, split in enumerate(["train"] * 4 + ["val"] * 2 + ["test"] * 2):
         rec = recording(f"S{k}_1_R_#1", f"S{k}_1")
         save_recording(rec, "raw", tmp_path)
         videos.append(VideoInfo(rec.video, rec.subject, split, 400))
     save_video_index(videos, tmp_path)
-    settings = EncoderSettings(validation_subjects=(("ipn", 2),))
     dirs = {"ipn": tmp_path}
-    held_out = validation_subjects(settings, "ipn", dirs)
-    assert held_out == validation_subjects(settings, "ipn", dirs) and len(held_out) == 2
-    assert set(held_out) <= {f"S{k}_1" for k in range(6)}  # drawn from the training split only
+    assert dataset_subjects("ipn", "val", dirs) == ("S4_1", "S5_1")
+    assert dataset_subjects("ipn", data_dirs=dirs) == tuple(f"S{k}_1" for k in range(8))
+    pool = RecordingPool(EncoderSettings(train_gestures=("C1F", "C2F")), data_dirs=dirs)
+    assert {r.subject for r in pool.training()["ipn"]} == {f"S{k}_1" for k in range(4)}
+    assert {r.subject for r in pool.background()} == {f"S{k}_1" for k in range(4)}
+    assert [r.subject for r in pool.get("ipn", ("S7_1", "S6_1"))] == ["S6_1", "S7_1"]
 
-    def subjects(people):
-        return {r.subject for r in people_recordings(settings, "ipn", people, data_dirs=dirs)}
-    assert subjects("train") == {f"S{k}_1" for k in range(6)} - set(held_out)
-    assert subjects("val") == set(held_out)
-    assert subjects("test") == {"S6_1", "S7_1"}
-    with pytest.raises(ValueError, match="validation subject count"):
-        validation_subjects(settings, "zenodo", dirs)
+
+def test_no_background_windows():
+    settings = EncoderSettings(train_gestures=("C1F", "C2F"), episode_gestures=2, background_windows=0)
+    _, (ep, *_) = episodes(settings, n=1)
+    assert ep.background.shape == (0, 32, 44) and ep.background_mask.shape == (0, 32) and ep.background_sources == ()
 
 
 def zenodo_recording(video, subject):

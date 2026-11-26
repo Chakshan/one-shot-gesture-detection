@@ -1,24 +1,12 @@
-"""Named gesture lists for encoder runs, so a run is reproducible by name (``--gestures zenodo_strict+ipn7``).
+"""Named gesture lists for encoder runs and evaluation sets (``--gestures asl_train+ipn12``).
 
 Codes are from `gesture.data.datasets`; ``a+b`` is the union of two presets.
 
-- ``ipn7``: IPN's 7 non-evaluated, non-pointing gestures (pointing has no consistent motion and an
-  arbitrary extent, so it is never a gesture class).
-- ``zenodo_strict``: Zenodo classes that resemble no evaluated gesture. Excluded:
-  near-copies of the IPN test gestures (TUP: Z03, Z16; TDN: Z04, Z17; TLT: Z01, Z26; TRT: Z02, Z27;
-  OP2: Z11, Z23), static holds (Z13-Z15, Z24, Z25: up to 3 s of one pose, and in 65-71% of clips
-  the labelled end is just where the recording stops, so there is no meaningful moment to fire;
-  same reasoning as for IPN's pointing), and the Zenodo validation gestures below. Still varied:
-  two-finger moves in four directions (Z05-Z08), push and pull (Z18, Z19, Z22), finger circles
-  (Z20, Z21); Z19 rotates the hand +75 deg (TDN +84 deg), Z05/Z06 about +-25 deg.
-- ``zenodo_lenient``: every Zenodo class except static holds and the validation gestures; the
-  ablation that includes the near-copies ("near" generalization).
-- ``heldout``: gestures never trained on, scored by every run: the IPN test gestures, plus three
-  "far" Zenodo classes (no sibling in training: Z09 click index, Z10 call someone, Z12 wave). The
-  Zenodo ones separate a dataset gap (Zenodo held-out fine, IPN held-out poor) from not generalizing
-  to new gestures at all (both poor), and they never touch the IPN test gestures' labels.
-- ``asl_val`` / ``asl_test``: the ASL validation and test pools, 50 signs each, never trained on
-  (`asl_pools`); ``asl_train``: every other ASL sign.
+- ``asl_train``: every ASL sign not in a pool; ``asl_val`` / ``asl_test``: the ASL validation and
+  test pools, 50 signs each, never trained on (`asl_pools`).
+- ``ipn12``: IPN's gestures without pointing (pointing has no consistent motion and an arbitrary
+  extent, so it is never a gesture class).
+- ``zenodo``: every Zenodo gesture.
 
 ASL pools are drawn by sign family, not by sign: 170 of the 918 kept glosses are variants of one
 word (74 families such as CARROT1/2/3; `asl_family`), and some variants look nearly identical. So
@@ -31,16 +19,10 @@ import re
 
 import numpy as np
 
-from gesture.data.datasets import ASL, ZENODO, dataset_of
-from gesture.evaluation import EvalSettings
+from gesture.data.datasets import ASL, IPN, ZENODO, dataset_of
 
 ASL_POOL_SIZE = 50
 ASL_POOL_SEED = 0
-
-_STATIC = ("Z13", "Z14", "Z15", "Z24", "Z25")
-_ZENODO_HELDOUT = ("Z09", "Z10", "Z12")
-_NEAR_IPN_TEST = ("Z01", "Z02", "Z03", "Z04", "Z11", "Z16", "Z17", "Z23", "Z26", "Z27")
-_ZENODO_GESTURES = tuple(c for c in ZENODO.classes if c != "Z00")
 
 
 def asl_family(code: str) -> str:
@@ -65,11 +47,8 @@ def asl_pools(size: int = ASL_POOL_SIZE, seed: int = ASL_POOL_SEED) -> dict[str,
 
 PRESETS: dict[str, tuple[str, ...]] = {
     **asl_pools(),
-    "ipn7": ("C1F", "C2F", "2C1", "2C2", "ZIN", "ZOT", "GRB"),
-    "zenodo_strict": tuple(c for c in _ZENODO_GESTURES if c not in _STATIC + _ZENODO_HELDOUT + _NEAR_IPN_TEST),
-    "zenodo_lenient": tuple(c for c in _ZENODO_GESTURES if c not in _STATIC + _ZENODO_HELDOUT),
-    "ipn_test": EvalSettings().gestures,
-    "heldout": EvalSettings().gestures + _ZENODO_HELDOUT,
+    "ipn12": tuple(c for c in IPN.classes if c not in ("NOG", "P1F", "P2F")),
+    "zenodo": tuple(c for c in ZENODO.classes if c != "Z00"),
 }
 
 
