@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from gesture.config import IPN_DIR, ZENODO_DIR
+from gesture.config import ASL_DIR, IPN_DIR, ZENODO_DIR
 from gesture.data.recording import Source
 
 
@@ -69,7 +69,19 @@ ZENODO = Dataset(
     sources=("raw",),
 )
 
-DATASETS: dict[str, Dataset] = {d.name: d for d in (IPN, ZENODO)}
+ASL = Dataset(
+    "asl",
+    ASL_DIR,
+    # ASL Citizen's one-handed signs, minus those its signers sign with two hands (`gesture.data.asl`),
+    # one class per gloss, in the sorted order of ``asl_glosses.txt``. A00 is ours, like Zenodo's Z00:
+    # the frames before the first and after the last frame with a hand.
+    {"A00": "Idle: before the first or after the last frame with a hand",
+     **{f"A_{g}": g for g in (Path(__file__).parent / "asl_glosses.txt").read_text().split()}},
+    background=None,
+    sources=("raw",),
+)
+
+DATASETS: dict[str, Dataset] = {d.name: d for d in (IPN, ZENODO, ASL)}
 ALL_CODES: tuple[str, ...] = tuple(code for d in DATASETS.values() for code in d.classes)
 if len(set(ALL_CODES)) != len(ALL_CODES):
     raise RuntimeError("class codes must be unique across datasets")

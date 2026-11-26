@@ -120,7 +120,8 @@ class VideoInfo:
         video: Video name.
         subject: Subject id.
         split: ``"train"`` or ``"test"`` (subject-disjoint): IPN Hand's official split; datasets
-            without one (Zenodo) mark every video ``"train"``.
+            without one (Zenodo) mark every video ``"train"``; ASL Citizen's own signer split also
+            has ``"val"``.
         num_frames: Number of frames in the video's Recordings.
     """
 

@@ -70,5 +70,5 @@ def test_dataset_table():
     assert dataset_of("TUP") is IPN and dataset_of("Z04") is ZENODO
     with pytest.raises(ValueError, match="unknown"):
         dataset_of("XYZ")
-    assert len(ALL_CODES) == len(set(ALL_CODES)) == 15 + 28
+    assert len(ALL_CODES) == len(set(ALL_CODES)) == 15 + 28 + 919
     assert BACKGROUND_CODES == {"NOG"}  # Zenodo idle is not background

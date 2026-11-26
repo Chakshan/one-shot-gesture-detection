@@ -6,6 +6,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = REPO_ROOT / "data"
 IPN_DIR = DATA_DIR / "ipn"  # each dataset keeps the same layout under its own folder
 ZENODO_DIR = DATA_DIR / "zenodo"
+ASL_DIR = DATA_DIR / "asl"
 
 # IPN Hand videos are 640x480 at 30 fps; IPN HandS landmarks are indexed on frames extracted at 30 fps.
 FPS = 30

@@ -1,16 +1,16 @@
-"""Prepare the datasets: download and extract IPN HandS, convert both datasets into Recordings, verify.
+"""Prepare the datasets: download and extract IPN HandS, convert every dataset into Recordings, verify.
 
 Run with ``uv run prepare-data``. Each step skips work already done, so rerunning is cheap; to
-rebuild after changing a conversion, delete that dataset's ``processed/`` directory. Zenodo has no
-download step: its landmarks are extracted from the videos separately (see `gesture.data.zenodo`)
-and converted only if ``data/zenodo/extracted/`` exists.
+rebuild after changing a conversion, delete that dataset's ``processed/`` directory. Zenodo and ASL
+have no download step: their landmarks are extracted from the videos separately (see
+`gesture.data.zenodo`, `gesture.data.asl`) and converted only if ``data/<dataset>/extracted/`` exists.
 """
 
-from gesture.data import ipn_hands, zenodo
-from gesture.data.datasets import IPN, ZENODO, Dataset
+from gesture.data import asl, ipn_hands, zenodo
+from gesture.data.datasets import ASL, IPN, ZENODO, Dataset
 from gesture.data.recording import list_videos, load_recording
 
-EXPECTED = {"ipn": (200, 50), "zenodo": (1701, 21)}  # videos, subjects
+EXPECTED = {"ipn": (200, 50), "zenodo": (1701, 21), "asl": (27987, 51)}  # videos, subjects (ASL: P13 has no one-handed clip left)
 
 
 def main() -> None:
@@ -23,12 +23,13 @@ def main() -> None:
     print("IPN: converting")
     ipn_hands.convert()
     verify(IPN)
-    if (ZENODO.data_dir / "extracted").exists():
-        print("Zenodo: converting")
-        zenodo.convert()
-        verify(ZENODO)
-    else:
-        print(f"Zenodo: skipped (no {ZENODO.data_dir / 'extracted'})")
+    for dataset, module in ((ZENODO, zenodo), (ASL, asl)):
+        if (dataset.data_dir / "extracted").exists():
+            print(f"{dataset.name}: converting")
+            module.convert()
+            verify(dataset)
+        else:
+            print(f"{dataset.name}: skipped (no {dataset.data_dir / 'extracted'})")
 
 
 def verify(dataset: Dataset) -> None:
