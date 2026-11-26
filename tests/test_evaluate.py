@@ -1,5 +1,6 @@
 import csv
 import dataclasses
+import json
 from types import SimpleNamespace
 
 import numpy as np
@@ -9,7 +10,7 @@ from conftest import ASL_ONLY, ASL_TRAIN, MIXED
 
 from gesture.encoder import evaluate
 from gesture.encoder.eval_sets import check_unseen, fit_sets, logged_sets, standard_sets
-from gesture.encoder.evaluate import evaluate_run, prediction_rows, raw_distances
+from gesture.encoder.evaluate import evaluate_run, prediction_rows, raw_distances, select_step
 from gesture.encoder.presets import PRESETS
 from gesture.encoder.report import report_run
 from gesture.encoder.sampler import RecordingPool
@@ -63,6 +64,16 @@ def test_check_unseen(tiny_dirs):
             check_unseen(dataclasses.replace(ASL_ONLY, train_gestures=ASL_TRAIN + PRESETS[pool][:1]), sets)
 
 
+def test_select_step_prefers_a_plateau_to_a_spike(tmp_path):
+    scores = [0.2, 0.9, 0.2, 0.6, 0.65, 0.6, 0.3]  # raw best is the spike at step 500
+    with (tmp_path / "metrics.csv").open("w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["step", "val_asl_20way_accuracy"])
+        writer.writerows((500 * i, x) for i, x in enumerate(scores))
+    step, smoothed = select_step(tmp_path)
+    assert step == 2000 and smoothed == pytest.approx((0.6 + 0.65 + 0.6) / 3)
+
+
 def test_raw_distances_by_hand():
     rng = np.random.default_rng(0)
     ep = SimpleNamespace(support=rng.normal(size=(3, 4, 2)), query=rng.normal(size=(3, 4, 2)))
@@ -93,7 +104,8 @@ def test_evaluate_report_and_baseline_cache(tmp_path, tiny_run, monkeypatch):
     run, dirs = tiny_run
     kwargs = dict(data_dirs=dirs, cache_dir=tmp_path / "cache", device=torch.device("cpu"), episodes=4, test=True)
     out = evaluate_run(run, **kwargs)
-    assert out == run / "eval" / "step_00002"
+    assert out == run / "eval" / f"step_{select_step(run)[0]:05d}"
+    assert json.loads((out / "checkpoint.json").read_text())["how"] == "selected"
     rows = list(csv.DictReader(open(out / "predictions.csv")))
     names = ["fit/asl"] + [s.name for s in standard_sets(dirs, test=True)]
     methods = {"encoder", "raw", "dtw", *(f"untrained_{s}" for s in evaluate.UNTRAINED_SEEDS)}

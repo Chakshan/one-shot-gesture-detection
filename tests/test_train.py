@@ -16,6 +16,7 @@ def test_train_smoke(tmp_path, tiny_dirs):
     config = json.loads((run / "settings.json").read_text())
     assert config["train_settings"]["steps"] == 4
     assert config["logged_sets"] == ["fit/asl", "val/asl/20way"]
+    assert set(config["git"]) == {"commit", "dirty"} and isinstance(config["git"]["dirty"], bool)
     rows = list(csv.DictReader(open(run / "metrics.csv")))
     assert [int(r["step"]) for r in rows] == [0, 2, 4]
     assert list(rows[0]) == ["step", "train_proto", "train_bg", "fit_asl_proto", "fit_asl_accuracy",

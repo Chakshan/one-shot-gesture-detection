@@ -17,14 +17,16 @@ since evaluation episodes have no background windows. Fuller scoring of checkpoi
 `gesture.encoder.evaluate`.
 
 Run ``uv run python -m gesture.encoder.train <run> --gestures <preset> [--seed N] [--background-weight 0]``
-(presets: `gesture.encoder.presets`); output goes to ``runs/<run>/`` (``settings.json``,
-``metrics.csv``, ``step_*.pt``).
+(presets: `gesture.encoder.presets`); output goes to ``runs/<run>/`` (``settings.json``, which
+also records the git commit and whether tracked files had uncommitted changes, ``metrics.csv``,
+``step_*.pt``).
 """
 
 import argparse
 import csv
 import dataclasses
 import json
+import subprocess
 import sys
 import time
 from collections.abc import Mapping, Sequence
@@ -66,7 +68,7 @@ class TrainSettings:
     margin: float = 1.0
     background_weight: float = 1.0
     episodes_per_step: int = 16
-    steps: int = 10_000
+    steps: int = 30_000
     learning_rate: float = 1e-3
     weight_decay: float = 0.01
     validate_every: int = 500
@@ -124,6 +126,17 @@ def load_checkpoint(path: Path, device: torch.device = torch.device("cpu")) -> t
     return model.eval(), settings
 
 
+def git_state() -> dict:
+    """The code a run was trained with: ``commit`` (None outside a git checkout) and ``dirty``
+    (uncommitted changes to tracked files; untracked files are ignored)."""
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=REPO_ROOT, capture_output=True, text=True, check=True).stdout.strip()
+    try:
+        return {"commit": git("rev-parse", "HEAD"), "dirty": bool(git("status", "--porcelain", "--untracked-files=no"))}
+    except (OSError, subprocess.CalledProcessError):
+        return {"commit": None, "dirty": False}
+
+
 def train(settings: EncoderSettings, ts: TrainSettings, run_dir: Path, source: Source = "raw",
           data_dirs: Mapping[str, Path] | None = None, device: torch.device | None = None) -> torch.nn.Module:
     """Train, validate and checkpoint into ``run_dir`` (must not exist). Returns the final model.
@@ -133,7 +146,10 @@ def train(settings: EncoderSettings, ts: TrainSettings, run_dir: Path, source: S
     logged = logged_sets(settings, data_dirs)
     check_unseen(settings, logged)
     config = {"settings": dataclasses.asdict(settings), "model_type": type(settings.model).__name__,
-              "train_settings": dataclasses.asdict(ts), "logged_sets": [s.name for s in logged]}
+              "train_settings": dataclasses.asdict(ts), "logged_sets": [s.name for s in logged],
+              "git": git_state()}
+    if config["git"]["dirty"]:
+        print("warning: uncommitted changes to tracked files; settings.json records the commit as dirty")
     (run_dir / "settings.json").write_text(json.dumps(config, indent=2))
 
     torch.manual_seed(ts.seed)

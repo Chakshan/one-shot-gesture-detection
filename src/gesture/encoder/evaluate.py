@@ -1,9 +1,10 @@
 """Score a checkpoint and the baselines on every standard episode set; write one row per query.
 
-Run ``uv run python -m gesture.encoder.evaluate <run> [--step N] [--test]`` (default: the last
-checkpoint; ``--test`` adds the test and transfer sets). Sets: the run's ``fit`` sets and
+Run ``uv run python -m gesture.encoder.evaluate <run> [--step N] [--test]`` (default: the
+selected checkpoint, `select_step`; ``--test`` adds the test and transfer sets). Sets: the run's ``fit`` sets and
 `gesture.encoder.eval_sets.standard_sets`. Output goes to ``runs/<run>/eval/step_N/``:
 
+- ``checkpoint.json``: which step was scored and how it was chosen (``selected`` or ``given``).
 - ``predictions.csv``: per set, method, episode and query: the true and predicted gesture, the
   distance to its own support and to the nearest other support.
 - ``sets.csv``: per set: dataset, number of subjects and gestures, way, episodes and distinct
@@ -39,6 +40,8 @@ from gesture.encoder.settings import EncoderSettings
 from gesture.encoder.train import RUNS_DIR, default_device, embed, load_checkpoint, to_tensors
 
 UNTRAINED_SEEDS = range(5)
+SELECTION_COLUMN = "val_asl_20way_accuracy"
+SELECTION_WINDOW = 3
 BATCH_EPISODES = 256
 PREDICTION_FIELDS = ["set", "method", "episode", "query", "true", "predicted", "own_distance", "nearest_other"]
 
@@ -128,20 +131,33 @@ def write_csv(path: Path, rows: Sequence[dict], fields: Sequence[str]) -> None:
         writer.writerows(rows)
 
 
+def select_step(run_dir: Path) -> tuple[int, float]:
+    """The checkpoint a run reports, and its smoothed score: the logged step with the highest
+    ``SELECTION_COLUMN`` (``val/asl/20way`` accuracy) after averaging each step with its neighbours
+    (``SELECTION_WINDOW`` checkpoints, fewer at the ends), earliest on ties. The smoothing keeps one
+    lucky validation score from winning: ``val/asl/20way`` has only about 440 distinct support-query
+    pairs (its 50 signs have 2-4 validation signers each)."""
+    with (run_dir / "metrics.csv").open(newline="") as f:
+        rows = [r for r in csv.DictReader(f) if r.get(SELECTION_COLUMN)]
+    if not rows:
+        raise ValueError(f"{run_dir}: no {SELECTION_COLUMN} in metrics.csv")
+    scores = np.array([float(r[SELECTION_COLUMN]) for r in rows])
+    half = SELECTION_WINDOW // 2
+    smoothed = [scores[max(0, i - half):i + half + 1].mean() for i in range(len(scores))]
+    best = int(np.argmax(smoothed))
+    return int(rows[best]["step"]), float(smoothed[best])
+
+
 def checkpoint_path(run_dir: Path, step: int | None = None) -> Path:
-    """``run_dir``'s checkpoint at ``step``, or its last one."""
-    if step is not None:
-        return run_dir / f"step_{step:05d}.pt"
-    checkpoints = sorted(run_dir.glob("step_*.pt"))
-    if not checkpoints:
-        raise FileNotFoundError(f"no checkpoints in {run_dir}")
-    return checkpoints[-1]
+    """``run_dir``'s checkpoint at ``step``, or the selected one (`select_step`)."""
+    return run_dir / f"step_{select_step(run_dir)[0] if step is None else step:05d}.pt"
 
 
 def evaluate_run(run_dir: Path, step: int | None = None, test: bool = False, source: Source = "raw",
                  data_dirs: Mapping[str, Path] | None = None, cache_dir: Path = RUNS_DIR / "_baselines",
                  device: torch.device | None = None, episodes: int | None = None) -> Path:
-    """Write ``predictions.csv`` and ``sets.csv`` for one checkpoint; returns their directory.
+    """Write ``checkpoint.json``, ``predictions.csv`` and ``sets.csv`` for one checkpoint (``step``,
+    default the selected one); returns their directory.
     ``episodes`` overrides every set's episode count (for quick looks and tests)."""
     device = device or default_device()
     checkpoint = checkpoint_path(run_dir, step)
@@ -159,13 +175,18 @@ def evaluate_run(run_dir: Path, step: int | None = None, test: bool = False, sou
     out = run_dir / "eval" / checkpoint.stem
     write_csv(out / "predictions.csv", predictions, PREDICTION_FIELDS)
     write_csv(out / "sets.csv", summaries, list(summaries[0]))
+    chosen = {"step": int(checkpoint.stem.split("_")[1]), "how": "given" if step is not None else "selected"}
+    if step is None:
+        chosen |= {"rule": f"max {SELECTION_COLUMN}, {SELECTION_WINDOW}-checkpoint moving average",
+                   "smoothed_score": select_step(run_dir)[1]}
+    (out / "checkpoint.json").write_text(json.dumps(chosen, indent=2))
     return out
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("run", help="run name (runs/<run>/)")
-    parser.add_argument("--step", type=int, help="checkpoint step (default: the last)")
+    parser.add_argument("--step", type=int, help="checkpoint step (default: the selected one)")
     parser.add_argument("--test", action="store_true", help="also score the test and transfer sets")
     args = parser.parse_args()
     print(evaluate_run(RUNS_DIR / args.run, args.step, args.test))
