@@ -95,3 +95,15 @@ def test_split_of_moves_listed_test_signers_to_train():
 def test_asl_codes():
     assert len(ASL.classes) == 1 + 918
     assert dataset_of("A_AGE") is ASL and "A_SHIRT1" not in ASL.classes
+
+
+def test_asl_pools_split_by_family():
+    from gesture.encoder.presets import PRESETS, asl_family, asl_pools
+    train, val, test = (set(PRESETS[k]) for k in ("asl_train", "asl_val", "asl_test"))
+    assert len(val) == len(test) == 50 and len(train) + len(val) + len(test) <= len(ASL.classes) - 1
+    families = [{asl_family(c) for c in s} for s in (train, val, test)]
+    assert not (families[0] & families[1] or families[0] & families[2] or families[1] & families[2])
+    assert len(families[1]) == len(families[2]) == 50  # one variant per drawn family
+    assert asl_pools() == {k: PRESETS[k] for k in ("asl_train", "asl_val", "asl_test")}  # deterministic
+    assert asl_family("A_CARROT2") == asl_family("A_CARROT") == "A_CARROT"
+    assert asl_family("A_TOOTHBRUSH-CA") == "A_TOOTHBRUSH"
