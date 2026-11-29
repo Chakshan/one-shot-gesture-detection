@@ -1,10 +1,12 @@
+import dataclasses
+
 import numpy as np
 import pytest
 
 from gesture.config import FPS
 from gesture.data.recording import Recording, VideoInfo, save_recording, save_video_index
-from gesture.encoder.sampler import EpisodeSampler, MixedSampler, RecordingPool, dataset_subjects
-from gesture.encoder.settings import EncoderSettings
+from gesture.encoder.sampler import EpisodeSampler, MixedSampler, RecordingPool, augment, dataset_subjects
+from gesture.encoder.settings import AUGMENTATIONS, EncoderSettings, augmentation
 from gesture.evaluation import recent_presence
 
 NOG, C1F, C2F = "NOG", "C1F", "C2F"
@@ -162,3 +164,96 @@ def test_mixed_sampler_with_one_dataset_equals_episode_sampler():
 def test_mixed_sampler_rejects_too_few_gestures_per_dataset():
     with pytest.raises(ValueError, match="fewer than"):
         MixedSampler({"ipn": recordings()}, EncoderSettings(train_gestures=("C1F", "C2F"), episode_gestures=3), 0)
+
+
+def hand_windows(seed=0):
+    """Two random windows; window 0 has no hand in its first 4 frames."""
+    mask = np.ones((2, 32), bool)
+    mask[0, :4] = False
+    feats = np.random.default_rng(seed).normal(size=(2, 32, 44)).astype(np.float32) * mask[..., None]
+    return feats, mask
+
+
+def test_augmentation_off_changes_nothing_and_draws_nothing():
+    feats, mask = hand_windows()
+    out, rng = feats.copy(), np.random.default_rng(0)
+    augment(out, mask, EncoderSettings(), rng)
+    np.testing.assert_array_equal(out, feats)
+    assert rng.random() == np.random.default_rng(0).random()
+
+
+def test_augment_rotation_turns_shape_and_movement_together():
+    feats, mask = hand_windows()
+    out = feats.copy()
+    augment(out, mask, EncoderSettings(**augmentation("rotation")), np.random.default_rng(1))
+    xy = lambda f: f[..., :42].reshape(*f.shape[:2], 21, 2)  # 20 shape pairs + movement
+    turn = np.angle(np.exp(1j * (np.arctan2(xy(out)[..., 1], xy(out)[..., 0])
+                                 - np.arctan2(xy(feats)[..., 1], xy(feats)[..., 0]))))
+    for i in range(2):  # one angle per window, within the range, shared by every pair and frame
+        hand = turn[i][mask[i]]
+        np.testing.assert_allclose(hand, hand[0, 0], atol=1e-4)
+        assert abs(np.rad2deg(hand[0, 0])) <= AUGMENTATIONS["rotation"]["augment_rotation_degrees"]
+    np.testing.assert_allclose(np.linalg.norm(xy(out), axis=-1), np.linalg.norm(xy(feats), axis=-1), rtol=1e-4)
+    np.testing.assert_array_equal(out[..., 42:], feats[..., 42:])
+    np.testing.assert_array_equal(out[0, :4], 0.0)
+
+
+def test_augment_noise_and_scale():
+    feats, mask = hand_windows()
+    feats[..., 40:42] -= feats[np.arange(2), np.argmax(mask, 1), 40:42][:, None]  # movement 0 at the reference frame
+    feats *= mask[..., None]
+    out = feats.copy()
+    augment(out, mask, EncoderSettings(**augmentation("noise,scale")), np.random.default_rng(2))
+    ref = out[np.arange(2), np.argmax(mask, 1), 40:42]
+    np.testing.assert_allclose(ref, 0.0, atol=1e-6)  # movement stays relative to the reference frame
+    noise = out[..., :40] - feats[..., :40]
+    assert 0 < np.abs(noise[mask]).max() < 5 * AUGMENTATIONS["noise"]["augment_noise"] * np.sqrt(2)
+    np.testing.assert_array_equal(out[0, :4], 0.0)
+    np.testing.assert_array_equal(out[..., 42:], feats[..., 42:])
+
+
+def test_span_augmentation_varies_window_length_within_range():
+    settings = dataclasses.replace(SETTINGS, **augmentation("speed"))
+    (first, *_), (base, *_) = episodes(settings, n=1)[1], episodes(n=1)[1]
+    assert [(s.video, s.end) for s in first.support_sources + first.query_sources] == \
+        [(s.video, s.end) for s in base.support_sources + base.query_sources]  # selection draws come first
+    assert first.background_sources == base.background_sources  # background windows keep their length
+    starts = {b: a for _, a, b in SEGMENTS}
+    lengths = []
+    for ep in episodes(settings, n=50)[1]:
+        for s, q in zip(ep.support_sources, ep.query_sources):
+            plain = min(settings.window_headroom * (s.end - starts[s.end]) / FPS, settings.max_window_s)
+            for src in (s, q):  # each window drawn independently around the support's length
+                assert 0.8 * plain - 1e-9 <= src.seconds <= min(1.25 * plain, settings.max_window_s) + 1e-9
+                lengths.append(src.seconds / plain)
+    assert min(lengths) < 0.9 and max(lengths) > 1.1
+
+
+def test_augmentation_names():
+    assert augmentation("") == {}
+    assert augmentation("all") == {k: v for d in AUGMENTATIONS.values() for k, v in d.items()}
+    with pytest.raises(ValueError, match="unknown augmentation"):
+        augmentation("blur")
+
+
+def test_augmented_episodes_differ_from_plain_ones():
+    settings = dataclasses.replace(SETTINGS, **augmentation("all"))
+    plain, augmented = episodes(n=3)[1], episodes(settings, n=3)[1]
+    assert any(not np.array_equal(p.support, a.support) for p, a in zip(plain, augmented))
+
+
+def test_augment_batch_draws_per_window_and_skips_empty_windows():
+    rng = np.random.default_rng(3)
+    mask = np.ones((6, 32), bool)
+    mask[2] = False  # a window without any hand
+    feats = rng.normal(size=(6, 32, 44)).astype(np.float32) * mask[..., None]
+    out = feats.copy()
+    augment(out, mask, EncoderSettings(**augmentation("all")), np.random.default_rng(4))
+    assert out.dtype == np.float32
+    np.testing.assert_array_equal(out[2], 0.0)  # empty window untouched
+    np.testing.assert_array_equal(out[..., 42:], feats[..., 42:])  # size and presence never change
+    xy = lambda f: f[:, 0, :2]  # first shape pair (columns 0-1) at frame 0, per window: [n, 2]
+    turns = np.arctan2(xy(out)[:, 1], xy(out)[:, 0]) - np.arctan2(xy(feats)[:, 1], xy(feats)[:, 0])
+    assert len(np.unique(np.round(np.delete(turns, 2), 3))) == 5  # every window its own draw
+    empty = np.zeros((0, 32, 44), np.float32)
+    augment(empty, np.zeros((0, 32), bool), EncoderSettings(**augmentation("all")), np.random.default_rng(0))

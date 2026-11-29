@@ -36,3 +36,21 @@ def test_train_on_two_datasets_logs_a_fit_set_per_dataset(tmp_path, tiny_dirs):
     assert config["logged_sets"] == ["fit/ipn", "fit/asl", "val/asl/20way"]
     _, settings = load_checkpoint(tmp_path / "run" / "step_00002.pt")
     assert settings == MIXED
+
+
+def test_train_with_position_and_trimmed_asl(tmp_path, tiny_dirs):
+    import dataclasses
+    from gesture.encoder.sampler import RecordingPool
+    settings = dataclasses.replace(ASL_ONLY, position=True, asl_trim=1.5)
+    assert settings.num_features == 46
+    pool = RecordingPool(settings, data_dirs=tiny_dirs)
+    plain = RecordingPool(ASL_ONLY, data_dirs=tiny_dirs)
+    trimmed, original = pool.split("asl", "train")[0], plain.split("asl", "train")[0]
+    assert len(trimmed.labels) >= len(original.labels)  # signs may only shrink, never vanish
+    assert set(trimmed.labels) == set(original.labels)
+    ts = TrainSettings(steps=2, episodes_per_step=2, validate_every=2, validation_episodes=3)
+    model = train(settings, ts, tmp_path / "run", data_dirs=tiny_dirs, device=torch.device("cpu"))
+    reloaded, reloaded_settings = load_checkpoint(tmp_path / "run" / "step_00002.pt")
+    assert reloaded_settings == settings
+    x, mask = torch.randn(3, 32, 46), torch.ones(3, 32, dtype=torch.bool)
+    torch.testing.assert_close(reloaded(x, mask), model(x, mask))

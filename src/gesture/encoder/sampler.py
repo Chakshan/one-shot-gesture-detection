@@ -28,6 +28,12 @@ of the evaluation protocol with the same person's repeats of that gesture in the
   110 min of non-gesture footage; windows passing the
   presence bar come from 948 / 475 / 336 distinct segments at 1 / 2 / 3 s. Pointing is never
   background here, so false positives during pointing should be checked at evaluation.
+- Optional training augmentation (``augment_*``, off by default; `augment`; named ranges with their
+  evidence in `gesture.encoder.settings.AUGMENTATIONS`): encoders fit their training task almost
+  perfectly (``fit/asl`` 0.99 at 30k steps, from about 10 clips per training sign) while validation
+  loss stops improving after a few thousand steps, which suggests memorized clips. Window span
+  changes apply to gesture windows only, since a longer background window could leave its
+  non-gesture segment. Evaluation sets never augment (`gesture.encoder.eval_sets.episode_settings`).
 """
 
 import dataclasses
@@ -40,7 +46,8 @@ import numpy as np
 
 from gesture.config import FPS
 from gesture.data.datasets import BACKGROUND_CODES, DATASETS, dataset_dir, dataset_of, datasets_of
-from gesture.data.features import NUM_FEATURES, WINDOW_FRAMES, windows
+from gesture.data.asl import trim_sign
+from gesture.data.features import MOVEMENT, SHAPE
 from gesture.data.recording import Recording, Source, list_videos, load_recording
 from gesture.encoder.settings import EncoderSettings
 from gesture.evaluation import recent_presence
@@ -58,7 +65,8 @@ class WindowSource(NamedTuple):
 class Episode:
     """One episode. Query ``i`` and support ``i`` are both gesture ``gestures[i]``.
 
-    Features are float32 ``[n, WINDOW_FRAMES, NUM_FEATURES]``, masks bool ``[n, WINDOW_FRAMES]``;
+    Features are float32 ``[n, frames, settings.num_features]``, masks bool ``[n, frames]``, with
+    ``frames`` set by the run's featurizer (`gesture.encoder.inputs`);
     the ``*_sources`` say where each window came from.
     """
 
@@ -92,12 +100,15 @@ class RecordingPool:
         self._cache: dict[tuple[str, tuple[str, ...]], list[Recording]] = {}
 
     def get(self, dataset: str, subjects: Sequence[str]) -> list[Recording]:
-        """Recordings of ``subjects`` in ``dataset``, in video-name order."""
+        """Recordings of ``subjects`` in ``dataset``, in video-name order; ASL signs trimmed when the
+        settings ask for it (``asl_trim``, `gesture.data.asl.trim_sign`)."""
         key = (dataset, tuple(sorted(subjects)))
         if key not in self._cache:
             folder, keep = dataset_dir(dataset, self.data_dirs), set(subjects)
-            self._cache[key] = [load_recording(v.video, self.source, folder)
-                                for v in list_videos(folder) if v.subject in keep]
+            recs = [load_recording(v.video, self.source, folder) for v in list_videos(folder) if v.subject in keep]
+            if dataset == "asl" and self.settings.asl_trim is not None:
+                recs = [trim_sign(r, self.settings.asl_trim) for r in recs]
+            self._cache[key] = recs
         return self._cache[key]
 
     def split(self, dataset: str, split: str) -> list[Recording]:
@@ -186,17 +197,26 @@ class EpisodeSampler:
         for _ in range(s.background_windows):
             seconds = self._pick(support_src)[2]
             background_src.append((*self._background_end(seconds), seconds))
+        if s.augment_span != (1.0, 1.0):  # gesture windows only: a longer background window could leave its segment
+            for sources in (support_src, query_src):
+                factors = self.rng.uniform(*s.augment_span, len(sources))
+                sources[:] = [(i, end, min(sec * f, s.max_window_s)) for (i, end, sec), f in zip(sources, factors)]
+
+        featurizer = s.featurizer
 
         def featurize(recs, sources):
             if not sources:  # background_windows=0 (evaluation sets)
-                return (np.zeros((0, WINDOW_FRAMES, NUM_FEATURES), np.float32), np.zeros((0, WINDOW_FRAMES), bool), ())
-            feats, masks = zip(*(windows(recs[i], np.array([end]), sec) for i, end, sec in sources))
+                return (np.zeros((0, featurizer.num_frames, featurizer.num_features), np.float32),
+                        np.zeros((0, featurizer.num_frames), bool), ())
+            feats, masks = zip(*(featurizer(recs[i], np.array([end]), sec) for i, end, sec in sources))
             named = tuple(WindowSource(recs[i].video, end, sec) for i, end, sec in sources)
             return np.concatenate(feats), np.concatenate(masks), named
 
         support, support_mask, support_sources = featurize(self.recs, support_src)
         query, query_mask, query_sources = featurize(self.recs, query_src)
         background, background_mask, background_sources = featurize(self.bg_recs, background_src)
+        for feats, mask in ((support, support_mask), (query, query_mask), (background, background_mask)):
+            augment(feats, mask, s, self.rng)
         return Episode(names, support, support_mask, query, query_mask, background, background_mask,
                        support_sources, query_sources, background_sources)
 
@@ -230,3 +250,54 @@ class MixedSampler:
         names = list(self.samplers)
         name = names[0] if len(names) == 1 else names[self.choice_rng.choice(len(names), p=self.weights)]
         return self.samplers[name].sample()
+
+
+def _rotate(xy: np.ndarray, radians: np.ndarray) -> np.ndarray:
+    """Rotate ``(x, y)`` pairs ``[..., 2]`` by ``radians``, which broadcasts against ``xy[..., 0]``,
+    in image coordinates."""
+    c, s = np.cos(radians), np.sin(radians)
+    x, y = xy[..., 0], xy[..., 1]
+    return np.stack([c * x - s * y, s * x + c * y], -1).astype(xy.dtype)
+
+
+def augment(features: np.ndarray, mask: np.ndarray, settings: EncoderSettings, rng: np.random.Generator) -> None:
+    """Apply the enabled training augmentations of ``settings`` to windows in place, each window
+    drawn independently, in this order: in-plane rotation (shape and movement turn together, as
+    for a rolled camera), movement scale, landmark noise. Only frames with a hand change; disabled
+    augmentations draw no random numbers, so with all of them off episodes are unchanged.
+
+    Noise acts as on the landmarks before features: every landmark (wrist included) gets Gaussian
+    noise of ``sigma`` hand sizes, ``sigma`` drawn per window from ``[0, augment_noise]``, so a shape
+    value gets its landmark's noise minus the wrist's, and movement the wrist's minus its value at the
+    reference frame. Noise in the hand size itself is ignored. With frame-to-frame motion (the
+    featurizer's ``motion == "velocity"``) movement instead gets the wrist noise's frame-to-frame
+    change, in hand sizes per second.
+
+    All windows are handled in one batch of array operations (no per-window loop): every window
+    draws its own values, including windows without a hand, which are then left unchanged.
+    """
+    s = settings
+    if not (s.augment_rotation_degrees or s.augment_movement_scale != (1.0, 1.0) or s.augment_noise):
+        return
+    n, frames = features.shape[:2]
+    if n == 0:
+        return
+    shape = features[:, :, SHAPE].reshape(n, frames, -1, 2)  # [n, T, 20, 2]
+    move = features[:, :, MOVEMENT]  # [n, T, 2]
+    if s.augment_rotation_degrees:
+        angles = np.deg2rad(rng.uniform(-s.augment_rotation_degrees, s.augment_rotation_degrees, n))
+        shape, move = _rotate(shape, angles[:, None, None]), _rotate(move, angles[:, None])
+    if s.augment_movement_scale != (1.0, 1.0):
+        move = move * rng.uniform(*s.augment_movement_scale, n)[:, None, None]
+    if s.augment_noise:
+        sigma = rng.uniform(0.0, s.augment_noise, n)
+        wrist = rng.normal(0.0, 1.0, (n, frames, 2)) * sigma[:, None, None]
+        shape = shape + rng.normal(0.0, 1.0, shape.shape) * sigma[:, None, None, None] - wrist[:, :, None, :]
+        if s.featurizer.motion == "velocity":
+            move = move + np.diff(wrist, axis=1, prepend=wrist[:, :1]) * FPS
+        else:
+            reference = wrist[np.arange(n), np.argmax(mask, axis=1)]  # [n, 2] at each window's first hand frame
+            move = move + wrist - reference[:, None, :]
+    hand = mask[..., None]
+    features[:, :, SHAPE] = np.where(hand, shape.reshape(n, frames, -1), features[:, :, SHAPE])
+    features[:, :, MOVEMENT] = np.where(hand, move, features[:, :, MOVEMENT])

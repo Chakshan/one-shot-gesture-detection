@@ -45,6 +45,7 @@ float32 ``[T, 2, 21, 3]`` (normalized x, y, z; a slot is NaN in all values when 
 """
 
 import csv
+import dataclasses
 from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
@@ -57,6 +58,7 @@ from gesture.data.features import hand_size, largest_hand
 from gesture.data.recording import Recording, VideoInfo, recording_path, save_recording, save_video_index
 
 IDLE = "A00"
+WRIST_LANDMARK = 0
 TEST_TO_TRAIN = frozenset({"P18", "P22", "P35", "P42", "P48"})
 MAX_TWO_HAND_SHARE = 0.25
 GLOSSES_PATH = Path(__file__).parent / "asl_glosses.txt"
@@ -149,6 +151,48 @@ def build_recording(clip: Mapping[str, np.ndarray], video: str, gloss: str,
     labels = np.array([code for code, _, _ in segments], dtype=str)
     return Recording(video_name(video), f"A_{participant}", landmarks, present, bounds, labels,
                      image_size), int(degenerate.sum())
+
+
+def trim_sign(rec: Recording, hand_sizes: float) -> Recording:
+    """``rec`` with each sign segment cut to the frames whose wrist is within ``hand_sizes`` hand sizes
+    (median over the sign, in image height) of its highest point; the cut frames become ``A00`` idle.
+
+    A sign segment runs from the first to the last frame with a hand (`build_recording`), so it also
+    holds the hand rising into place and dropping away, and every window ends on the drop. Evidence
+    (1,500 train and val clips): the wrist starts at a median y of 0.81 of the image height, peaks at
+    0.60 and ends at 0.82, still moving 0.19 hand sizes per frame; the hand touches the image's bottom
+    edge in the first frame of 19% of signs and the last of 32%. Trimming at 1.5 hand sizes raised
+    validation 20-way accuracy without training from 0.405 to 0.487 (raw features) and 0.618 to 0.649
+    (DTW); trained with the position features (`gesture.data.features`), 0.889 -> 0.908 (2 seeds);
+    trained without them, no gain (0.864 vs 0.871, 1 seed). A sign that truly travels further than
+    ``hand_sizes`` vertically loses part of its motion. A sign is kept whole when it has no hand or
+    its trimmed part would be under 3 frames. ASL clips hold one sign; every sign segment is handled.
+    """
+    segments: list[tuple[str, int, int]] = []
+    for label, (a, b) in zip(rec.labels, rec.bounds):
+        a, b, label = int(a), int(b), str(label)
+        frames = np.flatnonzero(rec.present[a:b]) + a
+        if label == IDLE or not len(frames):
+            segments.append((label, a, b))
+            continue
+        y = rec.landmarks[frames, WRIST_LANDMARK, 1]
+        size = np.median(hand_size(rec.landmarks[frames, :, :2] * np.array(rec.image_size, np.float32))) / rec.image_size[1]
+        active = frames[y <= y.min() + hand_sizes * size]
+        start, end = int(active[0]), int(active[-1]) + 1
+        if end - start < 3:
+            segments.append((label, a, b))
+            continue
+        segments += [(IDLE, a, start), (label, start, end), (IDLE, end, b)]
+    merged: list[tuple[str, int, int]] = []
+    for label, a, b in segments:
+        if b <= a:
+            continue
+        if merged and merged[-1][0] == IDLE == label:
+            merged[-1] = (IDLE, merged[-1][1], b)
+        else:
+            merged.append((label, a, b))
+    return dataclasses.replace(rec, bounds=np.array([(a, b) for _, a, b in merged], np.int32),
+                               labels=np.array([label for label, _, _ in merged], dtype=str))
 
 
 def convert(data_dir: Path = ASL.data_dir) -> None:

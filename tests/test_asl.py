@@ -107,3 +107,39 @@ def test_asl_pools_split_by_family():
     assert asl_pools() == {k: PRESETS[k] for k in ("asl_train", "asl_val", "asl_test")}  # deterministic
     assert asl_family("A_CARROT2") == asl_family("A_CARROT") == "A_CARROT"
     assert asl_family("A_TOOTHBRUSH-CA") == "A_TOOTHBRUSH"
+
+
+def sign_recording(ys, sign=(2, 18), frames=20):
+    """A hand whose wrist height (normalized y) follows ``ys`` frame by frame; one A_AGE sign at ``sign``."""
+    from gesture.data.recording import Recording
+    landmarks = np.stack([raised_hand(y) for y in ys]).astype(np.float32)
+    a, b = sign
+    return Recording("v", "s", landmarks, np.ones(frames, bool), np.array([[0, a], [a, b], [b, frames]], np.int32),
+                     np.array(["A00", "A_AGE", "A00"]), (640, 480))
+
+
+def raised_hand(y_shift=0.0):
+    """Wrist at (0.5, y_shift); hand size 0.1 image heights (wrist to middle knuckle)."""
+    lm = np.zeros((21, 3), np.float32)
+    lm[:, 0], lm[:, 1] = 0.5, y_shift
+    lm[9, 1] -= 0.1
+    lm[5, 0] -= 0.02
+    lm[17, 0] += 0.02
+    return lm
+
+
+def test_trim_sign_drops_the_rise_and_the_drop():
+    from gesture.data.asl import trim_sign
+    ys = [0.95, 0.95, 0.95, 0.8, 0.65, 0.55] + [0.45] * 8 + [0.55, 0.65, 0.8, 0.95, 0.95, 0.95]
+    trimmed = trim_sign(sign_recording(ys), 1.5)  # keep wrist y <= 0.45 + 1.5 * 0.1
+    np.testing.assert_array_equal(trimmed.bounds, [[0, 5], [5, 15], [15, 20]])
+    assert trimmed.labels.tolist() == ["A00", "A_AGE", "A00"]
+    np.testing.assert_array_equal(trimmed.landmarks, sign_recording(ys).landmarks)  # landmarks untouched
+    whole = trim_sign(sign_recording(ys), 10.0)  # everything is near the top: the sign keeps all its frames
+    np.testing.assert_array_equal(whole.bounds, [[0, 2], [2, 18], [18, 20]])
+
+
+def test_trim_sign_keeps_too_short_signs_whole():
+    from gesture.data.asl import trim_sign
+    ys = [0.95] * 9 + [0.3] + [0.95] * 10  # only one frame near the top
+    np.testing.assert_array_equal(trim_sign(sign_recording(ys), 1.0).bounds, [[0, 2], [2, 18], [18, 20]])

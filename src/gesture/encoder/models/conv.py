@@ -37,6 +37,8 @@ from torch import nn
 from torch.nn import functional as F
 
 from gesture.data.features import NUM_FEATURES, WINDOW_FRAMES
+from gesture.encoder.inputs import ResampledWindows
+from gesture.encoder.models.blocks import TemporalBlock, frame_mlp
 
 
 @dataclass(frozen=True)
@@ -61,26 +63,18 @@ class ConvSettings:
     pooling: Literal["mean", "segments", "flatten"] = "mean"
     segments: int = 3
 
-
-class ResidualBlock(nn.Module):
-    def __init__(self, width: int, kernel_size: int, dilation: int, dropout: float) -> None:
-        super().__init__()
-        self.conv = nn.Conv1d(width, width, kernel_size, dilation=dilation, padding=dilation * (kernel_size - 1) // 2)
-        self.norm = nn.LayerNorm(width)
-        self.dropout = nn.Dropout(dropout)
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:  # [B, T, C] -> [B, T, C]
-        h = self.conv(x.transpose(1, 2)).transpose(1, 2)
-        return x + self.dropout(F.gelu(self.norm(h)))
+    def featurizer(self, position: bool = False) -> ResampledWindows:
+        """This encoder embeds a whole window, resampled to a common length (`gesture.encoder.inputs`)."""
+        return ResampledWindows(position)
 
 
 class ConvEncoder(nn.Module):
     def __init__(self, settings: ConvSettings = ConvSettings(), num_features: int = NUM_FEATURES) -> None:
         super().__init__()
         w = settings.width
-        self.frame_mlp = nn.Sequential(nn.Linear(num_features, w), nn.GELU(), nn.Linear(w, w))
+        self.frame_mlp = frame_mlp(num_features, w)
         self.blocks = nn.ModuleList(
-            ResidualBlock(w, settings.kernel_size, d, settings.dropout) for d in settings.dilations
+            TemporalBlock(w, settings.kernel_size, d, settings.dropout, causal=False) for d in settings.dilations
         )
         self.pooling, self.segments = settings.pooling, settings.segments
         pooled_width = {"mean": 1, "segments": 1 + settings.segments, "flatten": WINDOW_FRAMES}[settings.pooling]

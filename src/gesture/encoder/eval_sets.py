@@ -23,6 +23,7 @@ Rules:
   the run's own rule (``query_subject``).
 - Episodes carry no background windows: rejection is measured by the detection evaluation on
   continuous IPN recordings, not here.
+- Episodes are never augmented, whatever the run trained with (`episode_settings`).
 - No run may train on a gesture of a ``val/`` or ``test/`` set (`check_unseen`).
 """
 
@@ -38,7 +39,7 @@ import numpy as np
 from gesture.data.datasets import dataset_of, datasets_of
 from gesture.encoder.presets import PRESETS
 from gesture.encoder.sampler import Episode, EpisodeSampler, RecordingPool, dataset_subjects
-from gesture.encoder.settings import EncoderSettings
+from gesture.encoder.settings import NO_AUGMENTATION, EncoderSettings
 
 EPISODES = 500
 
@@ -70,9 +71,10 @@ class EvalSet:
 
 
 def episode_settings(eval_set: EvalSet, settings: EncoderSettings) -> EncoderSettings:
-    """The run's sampler settings for ``eval_set``: its gestures, ways and query rule, no background."""
+    """The run's sampler settings for ``eval_set``: its gestures, ways and query rule, no background
+    and no training augmentation (every set, ``fit`` included, scores clean windows)."""
     return dataclasses.replace(settings, train_gestures=eval_set.gestures, episode_gestures=eval_set.ways,
-                               query_subject=eval_set.query_subject, background_windows=0)
+                               query_subject=eval_set.query_subject, background_windows=0, **NO_AUGMENTATION)
 
 
 def fit_sets(settings: EncoderSettings, data_dirs: Mapping[str, Path] | None = None) -> list[EvalSet]:
@@ -107,4 +109,5 @@ def check_unseen(settings: EncoderSettings, sets: Sequence[EvalSet]) -> None:
     for s in sets:
         overlap = set(settings.train_gestures) & set(s.gestures)
         if s.name.startswith(("val/", "test/")) and overlap:
-            raise ValueError(f"{s.name} scores gestures the run trains on: {sorted(overlap)[:5]}")
+            raise ValueError(f"{s.name} scores gestures the run trains on: {sorted(overlap)[:5]} "
+                             "(--asl-split clips allows shared signs, keeping clips apart)")

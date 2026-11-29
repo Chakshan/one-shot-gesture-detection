@@ -24,7 +24,23 @@ it, and the corrected source still carries MediaPipe's uncorrected z.
 
 The reference frame is the first frame of the window that has a hand (the milestone said "the
 window's first frame", which may have no hand). A window with no hand at all is all zeros.
+
+`frame_windows` is the streaming variant for causal models: the last N native frames, not
+resampled, with the movement and size columns measured frame to frame (velocity) instead of
+from the window's reference frame, since a stream has no window start.
+
+Optional position columns (``windows(..., position=True)``, `POSITION_FEATURES` = 2, appended as
+columns 44-45 so the others keep their places): the wrist's position in the image, in units of
+image height with the image centre at (0, 0), so x runs over +-(width / height) / 2 and y over
++-0.5 (y down). Unlike every other feature it depends on where the hand is in the frame, which
+none of the 44 features above can tell (they are relative to the wrist or to the window's
+reference frame), so signs that differ mainly by location look the same without it. Evidence
+(ASL validation 20-way, 5k-step runs, 2 seeds): 0.872 without, 0.889 with, 0.908 with position and
+trimmed ASL signs (`gesture.data.asl.trim_sign`). It ties the encoder to the camera framing: same
+person, same camera (the one-shot use) keeps it consistent, other framings may not.
 """
+
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -33,9 +49,13 @@ from gesture.data.recording import Recording
 
 WINDOW_FRAMES = 32
 NUM_FEATURES = 44
+POSITION_FEATURES = 2  # optional wrist position columns (see module docstring)
+POSITION = slice(NUM_FEATURES, NUM_FEATURES + POSITION_FEATURES)
 SHAPE = slice(0, 40)  # feature columns of the hand shape: 20 (x, y) pairs (see module docstring)
 MOVEMENT = slice(40, 42)  # feature columns of the wrist movement (see module docstring)
 MAX_LOG_SIZE_CHANGE = 1.0  # about a 2.7x change in apparent hand size
+MAX_SPEED = 15.0  # frame_windows: wrist speed cap, hand sizes per second (tracking jumps exceed it)
+MAX_LOG_SIZE_RATE = 5.0  # frame_windows: cap on the per-second log hand-size rate
 
 WRIST = 0
 PALM_SEGMENTS = ((0, 9), (5, 17), (0, 5), (0, 17))
@@ -109,7 +129,13 @@ def window_frame_indices(ends: np.ndarray, seconds: float, fps: float = FPS) -> 
     return ends[:, None] + offsets[None, :]
 
 
-def windows(rec: Recording, ends: np.ndarray, seconds: float) -> tuple[np.ndarray, np.ndarray]:
+def num_features(position: bool = False) -> int:
+    """Feature columns per frame: `NUM_FEATURES`, plus `POSITION_FEATURES` with ``position``."""
+    return NUM_FEATURES + (POSITION_FEATURES if position else 0)
+
+
+def windows(rec: Recording, ends: np.ndarray, seconds: float,
+            position: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """Feature windows of ``rec`` ending before each frame in ``ends``.
 
     Args:
@@ -117,38 +143,102 @@ def windows(rec: Recording, ends: np.ndarray, seconds: float) -> tuple[np.ndarra
         ends: ``[N]`` exclusive end frames, each in ``[1, rec.num_frames]``. The window for ``end``
             sees frames up to ``end - 1`` only, as a live system would.
         seconds: Window duration.
+        position: Also append the wrist's image position (columns `POSITION`, see module docstring).
 
     Returns:
-        ``features`` float32 ``[N, WINDOW_FRAMES, NUM_FEATURES]`` and ``mask`` bool
+        ``features`` float32 ``[N, WINDOW_FRAMES, num_features(position)]`` and ``mask`` bool
         ``[N, WINDOW_FRAMES]`` (True where the frame has a hand).
     """
+    ends = _check_ends(rec, ends)
+    hand = _HandFrames.of(rec, window_frame_indices(ends, seconds))
+    rows = np.arange(len(ends))
+    ref = np.argmax(hand.mask, axis=1)  # first frame with a hand (0 for empty windows, which are zeroed below)
+    ref_wrist, ref_size = hand.wrist[rows, ref], hand.size[rows, ref]
+    movement = (hand.wrist - ref_wrist[:, None, :]) / ref_size[:, None, None]
+    size_change = np.clip(np.log(hand.size / ref_size[:, None]), -MAX_LOG_SIZE_CHANGE, MAX_LOG_SIZE_CHANGE)
+    return hand.assemble(rec, movement, size_change, position)
+
+
+def frame_indices(ends: np.ndarray, frames: int) -> np.ndarray:
+    """The ``frames`` consecutive native frames ``[end - frames, end)`` before each of ``ends``:
+    int ``[N, frames]``, negative before the video."""
+    ends = np.asarray(ends).reshape(-1)
+    return ends[:, None] + np.arange(-frames, 0)[None, :]
+
+
+def frame_windows(rec: Recording, ends: np.ndarray, frames: int,
+                  position: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    """Streaming feature windows: the last ``frames`` native frames before each of ``ends``, not
+    resampled, with motion measured frame to frame instead of from a window reference.
+
+    For a causal model (`gesture.encoder.models.tcn`) whose output at a frame depends on a fixed
+    number of past frames, nothing here depends on where the window starts, so the features of a
+    frame are the same in every window that contains it, as in a live stream. Columns keep the
+    layout of `windows`, with two of them redefined:
+
+        [40:42] velocity: wrist minus the previous frame's wrist, divided by this frame's hand size,
+                in hand sizes per second (x `FPS`), clipped to +-`MAX_SPEED`; 0 when either
+                frame has no hand.
+        [42]    size rate: log(hand size / previous frame's hand size) per second, clipped to
+                +-`MAX_LOG_SIZE_RATE`; 0 when either frame has no hand.
+
+    Shape, presence and the optional position columns are as in `windows`.
+
+    Returns:
+        ``features`` float32 ``[N, frames, num_features(position)]`` and ``mask`` bool ``[N, frames]``.
+    """
+    ends = _check_ends(rec, ends)
+    hand = _HandFrames.of(rec, frame_indices(ends, frames + 1))  # one earlier frame for the first velocity
+    both = hand.mask[:, 1:] & hand.mask[:, :-1]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        velocity = (hand.wrist[:, 1:] - hand.wrist[:, :-1]) / hand.size[:, 1:, None] * FPS
+        size_rate = np.log(hand.size[:, 1:] / hand.size[:, :-1]) * FPS
+    velocity = np.clip(np.where(both[..., None], velocity, 0.0), -MAX_SPEED, MAX_SPEED)
+    size_rate = np.clip(np.where(both, size_rate, 0.0), -MAX_LOG_SIZE_RATE, MAX_LOG_SIZE_RATE)
+    return hand.drop_first().assemble(rec, velocity, size_rate, position)
+
+
+def _check_ends(rec: Recording, ends: np.ndarray) -> np.ndarray:
     ends = np.asarray(ends).reshape(-1)
     if len(ends) and (ends.min() < 1 or ends.max() > rec.num_frames):
         raise ValueError(f"ends must lie in [1, {rec.num_frames}]")
-    idx = window_frame_indices(ends, seconds)
-    mask = (idx >= 0) & rec.present[np.maximum(idx, 0)]
-    xy = rec.landmarks[np.maximum(idx, 0), :, :2] * np.array(rec.image_size, np.float32)  # [N, W, 21, 2]
+    return ends
 
-    size = hand_size(xy)  # [N, W]
-    wrist = xy[:, :, WRIST, :]  # [N, W, 2]
-    shape = (xy[:, :, WRIST + 1 :, :] - wrist[:, :, None, :]) / size[:, :, None, None]
 
-    rows = np.arange(len(ends))
-    ref = np.argmax(mask, axis=1)  # first frame with a hand (0 for empty windows, which are zeroed below)
-    ref_wrist, ref_size = wrist[rows, ref], size[rows, ref]
-    movement = (wrist - ref_wrist[:, None, :]) / ref_size[:, None, None]
-    size_change = np.clip(np.log(size / ref_size[:, None]), -MAX_LOG_SIZE_CHANGE, MAX_LOG_SIZE_CHANGE)
+@dataclass(frozen=True)
+class _HandFrames:
+    """The per-frame hand geometry shared by every window type, at frame indices ``[N, W]``.
+    Frames without a hand (or before the video) hold NaN or junk; ``mask`` says which are real."""
 
-    features = np.concatenate(
-        [
-            shape.reshape(len(ends), WINDOW_FRAMES, -1),
-            movement,
-            size_change[:, :, None],
-            np.ones((len(ends), WINDOW_FRAMES, 1), np.float32),
-        ],
-        axis=-1,
-    ).astype(np.float32)
-    features[~mask] = 0.0
-    if not np.isfinite(features).all():
-        raise ValueError(f"{rec.video}: non-finite features (degenerate hand landmarks?)")
-    return features, mask
+    mask: np.ndarray  # bool [N, W]
+    size: np.ndarray  # [N, W] hand size in pixels
+    wrist: np.ndarray  # [N, W, 2] wrist in pixels
+    shape: np.ndarray  # [N, W, 20, 2] landmarks minus the wrist, in hand sizes
+
+    @classmethod
+    def of(cls, rec: Recording, idx: np.ndarray) -> "_HandFrames":
+        mask = (idx >= 0) & rec.present[np.maximum(idx, 0)]
+        xy = rec.landmarks[np.maximum(idx, 0), :, :2] * np.array(rec.image_size, np.float32)  # [N, W, 21, 2]
+        size = hand_size(xy)
+        wrist = xy[:, :, WRIST, :]
+        shape = (xy[:, :, WRIST + 1 :, :] - wrist[:, :, None, :]) / size[:, :, None, None]
+        return cls(mask, size, wrist, shape)
+
+    def drop_first(self) -> "_HandFrames":
+        """Without the first frame of every window."""
+        return _HandFrames(self.mask[:, 1:], self.size[:, 1:], self.wrist[:, 1:], self.shape[:, 1:])
+
+    def assemble(self, rec: Recording, motion: np.ndarray, size_change: np.ndarray,
+                 position: bool) -> tuple[np.ndarray, np.ndarray]:
+        """Features ``[shape, motion, size_change, presence, (position)]`` and the mask; frames
+        without a hand all zeros."""
+        n, w = self.mask.shape
+        columns = [self.shape.reshape(n, w, -1), motion, size_change[:, :, None], np.ones((n, w, 1), np.float32)]
+        if position:
+            width, height = rec.image_size
+            columns.append((self.wrist - np.array([width / 2, height / 2], np.float32)) / height)
+        features = np.concatenate(columns, axis=-1).astype(np.float32)
+        features[~self.mask] = 0.0
+        if not np.isfinite(features).all():
+            raise ValueError(f"{rec.video}: non-finite features (degenerate hand landmarks?)")
+        return features, self.mask

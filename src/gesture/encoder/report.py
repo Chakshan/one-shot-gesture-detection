@@ -30,6 +30,7 @@ import numpy as np  # noqa: E402
 from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
 
 from gesture.data.datasets import ALL_CODES, dataset_of  # noqa: E402
+from gesture.encoder.models.conv import ConvSettings  # noqa: E402
 from gesture.encoder.settings import EncoderSettings  # noqa: E402
 from gesture.encoder.train import RUNS_DIR, TrainSettings  # noqa: E402
 
@@ -110,6 +111,8 @@ def changed_settings(config: dict) -> list[str]:
             values |= {f"model.{k}": v for k, v in values.pop("model").items()}
             base |= {f"model.{k}": v for k, v in base.pop("model").items()}
         out += [f"{k} {v}" for k, v in values.items() if base.get(k) != v]
+    if config.get("model_type", ConvSettings.__name__) != ConvSettings.__name__:
+        out.insert(0, f"model_type {config['model_type']}")
     return out
 
 

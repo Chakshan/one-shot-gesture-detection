@@ -11,10 +11,12 @@ selected checkpoint, `select_step`; ``--test`` adds the test and transfer sets).
   support-query pairs (episodes reuse instances, so pairs, not queries, bound how much a number can
   be trusted).
 
-Methods: ``encoder`` (the checkpoint) and the baselines, scored on the same episodes: ``raw``
-(squared differences frame by frame: how easy the set is), ``dtw`` (`gesture.dtw.dtw_distance` on
-the same windows: the method to beat) and ``untrained_<seed>`` (the architecture with random
-weights, 5 seeds: what it gives for free; their spread is the initialization noise). Baselines
+Methods: ``encoder`` (the checkpoint) and the baselines, scored on the same episodes (the same
+support and query instances): ``raw`` (squared differences frame by frame: how easy the set is),
+``dtw`` (`gesture.dtw.dtw_distance`: the method to beat), both always on the reference resampled
+windows whatever the run's architecture reads (`reference_settings`), and ``untrained_<seed>``
+(the run's architecture with random weights on the run's own windows, 5 seeds: what it gives for
+free; their spread is the initialization noise). Baselines
 depend only on the set and the sampler (and, for untrained, the architecture) settings, so they
 are cached in ``runs/_baselines/``; delete it if the data changes. `gesture.encoder.report` turns
 these files into tables and plots.
@@ -33,10 +35,12 @@ import torch
 
 from gesture.data.recording import Source
 from gesture.dtw import dtw_distance
-from gesture.encoder.eval_sets import EvalSet, check_unseen, episode_settings, fit_sets, standard_sets
+from gesture.encoder.eval_sets import EvalSet, episode_settings, fit_sets, standard_sets
 from gesture.encoder.models import build_model
+from gesture.encoder.models.conv import ConvSettings
 from gesture.encoder.sampler import Episode, RecordingPool
 from gesture.encoder.settings import EncoderSettings
+from gesture.encoder.splits import split_of
 from gesture.encoder.train import RUNS_DIR, default_device, embed, load_checkpoint, to_tensors
 
 UNTRAINED_SEEDS = range(5)
@@ -92,27 +96,42 @@ def _cached(path: Path, compute: Callable[[], list[dict]]) -> list[dict]:
     return rows
 
 
-def baseline_rows(eval_set: EvalSet, settings: EncoderSettings, episodes: Sequence[Episode], source: Source,
-                  cache_dir: Path, device: torch.device) -> list[dict]:
-    """Rows of every baseline on ``episodes`` (``eval_set``'s), computed once per definition."""
+def reference_settings(settings: EncoderSettings) -> EncoderSettings:
+    """``settings`` with the reference input windows (`gesture.encoder.inputs.ResampledWindows`):
+    what the raw and DTW baselines are always scored on, whatever the run's architecture reads, so
+    every run is compared with the same baseline numbers. Only the window features differ: episodes
+    pick the same instances (the sampler's random draws do not depend on features)."""
+    return dataclasses.replace(settings, model=ConvSettings())
+
+
+def baseline_rows(eval_set: EvalSet, settings: EncoderSettings, episodes: Sequence[Episode],
+                  reference_episodes: Sequence[Episode], source: Source, cache_dir: Path,
+                  device: torch.device) -> list[dict]:
+    """Rows of every baseline, computed once per definition: ``raw`` and ``dtw`` on
+    ``reference_episodes`` (`reference_settings`), ``untrained_<seed>`` on the run's own ``episodes``
+    (its architecture with random weights on its own inputs)."""
+    if [(e.support_sources, e.query_sources) for e in episodes] != \
+            [(e.support_sources, e.query_sources) for e in reference_episodes]:
+        raise ValueError(f"{eval_set.name}: reference episodes picked different instances")
     sampler = dataclasses.asdict(dataclasses.replace(episode_settings(eval_set, settings), model=None))
     data_key = _key(dataclasses.asdict(eval_set), sampler, source)
     model_key = _key(data_key, dataclasses.asdict(settings.model), type(settings.model).__name__)
     slug = eval_set.name.replace("/", "_")
 
-    def rows(method, distances):
-        return list(prediction_rows(eval_set.name, method, episodes, distances))
+    def rows(method, distances, eps=episodes):
+        return list(prediction_rows(eval_set.name, method, eps, distances))
 
     def untrained():
         out = []
         for seed in UNTRAINED_SEEDS:
             torch.manual_seed(seed)
-            model = build_model(settings.model).to(device)
+            model = build_model(settings.model, settings.num_features).to(device)
             out += rows(f"untrained_{seed}", encoder_distances(model, episodes, device))
         return out
 
-    return (_cached(cache_dir / f"{slug}-{data_key}-raw.csv", lambda: rows("raw", raw_distances(episodes)))
-            + _cached(cache_dir / f"{slug}-{data_key}-dtw.csv", lambda: rows("dtw", dtw_distances(episodes)))
+    ref = reference_episodes
+    return (_cached(cache_dir / f"{slug}-{data_key}-raw.csv", lambda: rows("raw", raw_distances(ref), ref))
+            + _cached(cache_dir / f"{slug}-{data_key}-dtw.csv", lambda: rows("dtw", dtw_distances(ref), ref))
             + _cached(cache_dir / f"{slug}-{model_key}-untrained.csv", untrained))
 
 
@@ -165,11 +184,14 @@ def evaluate_run(run_dir: Path, step: int | None = None, test: bool = False, sou
     predictions, summaries = [], []
     pool = RecordingPool(settings, source, data_dirs)
     sets = fit_sets(settings, data_dirs) + standard_sets(data_dirs, test)
-    check_unseen(settings, sets)
+    split_of(settings).check(settings, sets, pool)
     for eval_set in sets:
-        eps = eval_set.sample_episodes(pool, settings, *(() if episodes is None else (episodes,)))
+        count = () if episodes is None else (episodes,)
+        eps = eval_set.sample_episodes(pool, settings, *count)
+        ref = eps if settings.featurizer == reference_settings(settings).featurizer else \
+            eval_set.sample_episodes(pool, reference_settings(settings), *count)
         predictions += prediction_rows(eval_set.name, "encoder", eps, encoder_distances(model, eps, device))
-        predictions += baseline_rows(eval_set, settings, eps, source, cache_dir, device)
+        predictions += baseline_rows(eval_set, settings, eps, ref, source, cache_dir, device)
         summaries.append(set_summary(eval_set, eps))
         print(f"{eval_set.name}: {summaries[-1]['distinct_pairs']} distinct pairs", flush=True)
     out = run_dir / "eval" / checkpoint.stem

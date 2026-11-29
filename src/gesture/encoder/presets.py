@@ -4,6 +4,8 @@ Codes are from `gesture.data.datasets`; ``a+b`` is the union of two presets.
 
 - ``asl_train``: every ASL sign not in a pool; ``asl_val`` / ``asl_test``: the ASL validation and
   test pools, 50 signs each, never trained on (`asl_pools`).
+- ``asl_all``: every ASL sign, pools included; only for ``--asl-split clips``
+  (`gesture.encoder.splits`), which keeps the evaluation clips out of training instead.
 - ``ipn12``: IPN's gestures without pointing (pointing has no consistent motion and an arbitrary
   extent, so it is never a gesture class).
 - ``zenodo``: every Zenodo gesture.
@@ -47,6 +49,7 @@ def asl_pools(size: int = ASL_POOL_SIZE, seed: int = ASL_POOL_SEED) -> dict[str,
 
 PRESETS: dict[str, tuple[str, ...]] = {
     **asl_pools(),
+    "asl_all": tuple(c for c in ASL.classes if c != "A00"),
     "ipn12": tuple(c for c in IPN.classes if c not in ("NOG", "P1F", "P2F")),
     "zenodo": tuple(c for c in ZENODO.classes if c != "Z00"),
 }

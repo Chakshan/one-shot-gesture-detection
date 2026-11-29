@@ -9,11 +9,12 @@ import torch
 from conftest import ASL_ONLY, ASL_TRAIN, MIXED
 
 from gesture.encoder import evaluate
-from gesture.encoder.eval_sets import check_unseen, fit_sets, logged_sets, standard_sets
+from gesture.encoder.eval_sets import check_unseen, episode_settings, fit_sets, logged_sets, standard_sets
 from gesture.encoder.evaluate import evaluate_run, prediction_rows, raw_distances, select_step
 from gesture.encoder.presets import PRESETS
 from gesture.encoder.report import report_run
 from gesture.encoder.sampler import RecordingPool
+from gesture.encoder.settings import NO_AUGMENTATION, augmentation
 from gesture.encoder.train import TrainSettings, train
 
 
@@ -54,6 +55,19 @@ def test_episodes_are_seeded_by_name_cross_person_and_without_background(tiny_di
         assert len(set(e.gestures)) == 20 and set(e.gestures) <= set(PRESETS["asl_val"])
         assert all(subject[s.video] != subject[q.video] for s, q in zip(e.support_sources, e.query_sources))
         assert e.background.shape[0] == 0 and e.background_sources == ()
+
+
+def test_no_evaluation_set_is_augmented(tiny_dirs):
+    settings = dataclasses.replace(ASL_ONLY, **augmentation("all"))
+    for s in fit_sets(settings, tiny_dirs) + standard_sets(tiny_dirs, test=True):
+        es = episode_settings(s, settings)
+        assert {k: getattr(es, k) for k in NO_AUGMENTATION} == NO_AUGMENTATION, s.name
+    pool = RecordingPool(settings, data_dirs=tiny_dirs)
+    (val,) = standard_sets(tiny_dirs)
+    clean, trained_aug = val.sample_episodes(pool, ASL_ONLY, 5), val.sample_episodes(pool, settings, 5)
+    for a, b in zip(clean, trained_aug):  # an augmented run answers exactly the same validation episodes
+        np.testing.assert_array_equal(a.support, b.support)
+        np.testing.assert_array_equal(a.query, b.query)
 
 
 def test_check_unseen(tiny_dirs):

@@ -114,3 +114,20 @@ def test_rejects_out_of_range_ends():
         windows(rec, np.array([0]), seconds=1)
     with pytest.raises(ValueError):
         windows(rec, np.array([11]), seconds=1)
+
+
+def test_position_columns_append_the_wrist_image_position():
+    from gesture.data.features import POSITION, num_features
+    frames = [hand_px(offset=(320 + 10 * t, 240 - 5 * t)) for t in range(30)]
+    present = np.ones(30, bool)
+    present[:3] = False
+    rec = recording(frames, image_size=(640, 480), present=present)
+    plain, mask = windows(rec, np.array([30]), seconds=1)
+    feats, mask2 = windows(rec, np.array([30]), seconds=1, position=True)
+    assert num_features(True) == NUM_FEATURES + 2 and feats.shape == (1, WINDOW_FRAMES, NUM_FEATURES + 2)
+    np.testing.assert_array_equal(mask, mask2)
+    np.testing.assert_array_equal(feats[..., :NUM_FEATURES], plain)  # the 44 features are unchanged
+    idx = window_frame_indices(np.array([30]), seconds=1)[0]
+    expected = (np.array([[10 * t, -5 * t] for t in idx], np.float32)) / 480  # centre (320, 240) -> (0, 0), image heights
+    np.testing.assert_allclose(feats[0, mask[0], POSITION], expected[mask[0]], atol=1e-5)
+    np.testing.assert_array_equal(feats[0, ~mask[0], POSITION], 0.0)  # no hand, no position

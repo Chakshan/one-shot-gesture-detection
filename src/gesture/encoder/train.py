@@ -7,7 +7,7 @@ Episodes come from a `gesture.encoder.sampler.MixedSampler` (one dataset per epi
 
 Every ``validate_every`` steps it saves a checkpoint and logs, on fixed episode sets
 (`gesture.encoder.eval_sets.logged_sets`, independent of the training seed): ``fit/<dataset>``
-(the training task, frozen, scored in eval mode, so unlike the ``train_*`` batch averages it is
+(the training task, frozen, without augmentation, scored in eval mode, so unlike the ``train_*`` batch averages it is
 comparable with validation) and ``val/asl/20way`` (unseen ASL signs on validation signers, which
 picks the checkpoint). Columns are ``<set>_<score>`` with the set name's slashes as underscores
 (``fit_asl_accuracy``, ``val_asl_20way_accuracy``); the set names are listed in ``settings.json``
@@ -16,8 +16,10 @@ prototype is its own); the background loss is logged only for training batches (
 since evaluation episodes have no background windows. Fuller scoring of checkpoints is
 `gesture.encoder.evaluate`.
 
-Run ``uv run python -m gesture.encoder.train <run> --gestures <preset> [--seed N] [--background-weight 0]``
-(presets: `gesture.encoder.presets`); output goes to ``runs/<run>/`` (``settings.json``, which
+Run ``uv run python -m gesture.encoder.train <run> --gestures <preset> [--seed N] [--background-weight 0]
+[--augment all] [--model tcn]`` (presets: `gesture.encoder.presets`; augmentations:
+`gesture.encoder.settings.AUGMENTATIONS`, applied to training episodes only; architectures:
+`gesture.encoder.models.ARCHITECTURES`, default ``conv``, each with its own input windows); output goes to ``runs/<run>/`` (``settings.json``, which
 also records the git commit and whether tracked files had uncommitted changes, ``metrics.csv``,
 ``step_*.pt``).
 """
@@ -38,13 +40,15 @@ import torch
 
 from gesture.config import REPO_ROOT
 from gesture.data.recording import Source
-from gesture.encoder.eval_sets import check_unseen, logged_sets
+from gesture.encoder.eval_sets import logged_sets
 from gesture.encoder.losses import background_loss, prototype_loss, squared_distances
-from gesture.encoder.models import build_model
+from gesture.encoder.models import ARCHITECTURES, DEFAULT_ARCHITECTURE, build_model, settings_type
 from gesture.encoder.models.conv import ConvSettings
+from gesture.encoder.models.tcn import TCNSettings
 from gesture.encoder.presets import gestures
 from gesture.encoder.sampler import Episode, MixedSampler, RecordingPool
-from gesture.encoder.settings import EncoderSettings
+from gesture.encoder.settings import AUGMENTATIONS, EncoderSettings, augmentation
+from gesture.encoder.splits import DEFAULT_SPLIT, SPLITS, split_of
 
 RUNS_DIR = REPO_ROOT / "runs"
 
@@ -119,9 +123,9 @@ def load_checkpoint(path: Path, device: torch.device = torch.device("cpu")) -> t
     """Model (in eval mode) and settings saved by `train`."""
     ckpt = torch.load(path, map_location=device, weights_only=True)
     s = ckpt["settings"]
-    model_settings = {ConvSettings.__name__: ConvSettings}[ckpt["model_type"]](**_tuples(s["model"]))
+    model_settings = settings_type(ckpt["model_type"])(**_tuples(s["model"]))
     settings = EncoderSettings(**_tuples({k: v for k, v in s.items() if k != "model"}), model=model_settings)
-    model = build_model(settings.model).to(device)
+    model = build_model(settings.model, settings.num_features).to(device)
     model.load_state_dict(ckpt["model"])
     return model.eval(), settings
 
@@ -144,7 +148,6 @@ def train(settings: EncoderSettings, ts: TrainSettings, run_dir: Path, source: S
     device = device or default_device()
     run_dir.mkdir(parents=True)
     logged = logged_sets(settings, data_dirs)
-    check_unseen(settings, logged)
     config = {"settings": dataclasses.asdict(settings), "model_type": type(settings.model).__name__,
               "train_settings": dataclasses.asdict(ts), "logged_sets": [s.name for s in logged],
               "git": git_state()}
@@ -154,11 +157,15 @@ def train(settings: EncoderSettings, ts: TrainSettings, run_dir: Path, source: S
 
     torch.manual_seed(ts.seed)
     pool = RecordingPool(settings, source, data_dirs)
-    sampler = MixedSampler(pool.training(), settings, ts.seed, pool.background())
+    split = split_of(settings)
+    split.check(settings, logged, pool)
+    training = split.training(pool)
+    print("training recordings: " + ", ".join(f"{name} {len(recs)}" for name, recs in training.items()))
+    sampler = MixedSampler(training, settings, ts.seed, pool.background())
     batches = {s.name.replace("/", "_"): to_tensors(s.sample_episodes(pool, settings, ts.validation_episodes), device)
                for s in logged}
 
-    model = build_model(settings.model).to(device)
+    model = build_model(settings.model, settings.num_features).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=ts.learning_rate, weight_decay=ts.weight_decay)
     schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=ts.steps)
 
@@ -198,7 +205,43 @@ def train(settings: EncoderSettings, ts: TrainSettings, run_dir: Path, source: S
     return model.eval()
 
 
-def main() -> None:
+SHARED_MODEL_OPTIONS = ("width", "dropout")
+"""Command-line options every architecture's settings take (``--width``, ``--dropout``)."""
+MODEL_OPTIONS: dict[str, tuple[str, ...]] = {"conv": ("pooling", "segments"), "tcn": ("dilations",)}
+"""Each architecture's own options, named like its settings fields; an architecture missing here takes
+only the shared ones. A new option needs its ``group.add_argument`` in `add_model_arguments` too."""
+
+
+def add_model_arguments(parser: argparse.ArgumentParser) -> None:
+    """``--model`` and every architecture's options (all default to None: the settings' own defaults)."""
+    group = parser.add_argument_group("architecture")
+    group.add_argument("--model", choices=list(ARCHITECTURES), default=DEFAULT_ARCHITECTURE,
+                       help=f"encoder architecture (default {DEFAULT_ARCHITECTURE}); "
+                            "conv embeds a resampled window, tcn is a causal streaming encoder on native frames")
+    group.add_argument("--width", type=int, help=f"channels per frame (default {ConvSettings.width})")
+    group.add_argument("--dropout", type=float, help=f"dropout inside the blocks (default {ConvSettings.dropout})")
+    group.add_argument("--pooling", choices=("mean", "segments", "flatten"),
+                       help=f"conv only: how frames are pooled (default {ConvSettings.pooling})")
+    group.add_argument("--segments", type=int, help=f"conv only: parts for --pooling segments (default {ConvSettings.segments})")
+    group.add_argument("--dilations", type=int, nargs="+",
+                       help=f"tcn only: one causal block per dilation (default {' '.join(map(str, TCNSettings.dilations))}, "
+                            f"a {TCNSettings().receptive_field}-frame receptive field)")
+
+
+def model_settings(args: argparse.Namespace):
+    """The chosen architecture's settings from the parsed options; raises ValueError for an option
+    that belongs to another architecture."""
+    own = MODEL_OPTIONS.get(args.model, ())
+    for name, options in MODEL_OPTIONS.items():
+        for option in options:
+            if name != args.model and option not in own and getattr(args, option) is not None:
+                raise ValueError(f"--{option} applies to --model {name}, not {args.model}")
+    given = {k: getattr(args, k) for k in (*SHARED_MODEL_OPTIONS, *own) if getattr(args, k) is not None}
+    return ARCHITECTURES[args.model].settings(**{k: tuple(v) if isinstance(v, list) else v for k, v in given.items()})
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """The command line of ``python -m gesture.encoder.train``."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("name", help="run name: output goes to runs/<name>/")
     parser.add_argument("--gestures", default="asl_train", help="training gestures: a preset or presets joined by +")
@@ -207,19 +250,35 @@ def main() -> None:
     parser.add_argument("--steps", type=int, default=TrainSettings.steps)
     parser.add_argument("--episode-gestures", type=int, default=EncoderSettings.episode_gestures)
     parser.add_argument("--query-subject", choices=("any", "same", "different"), default=EncoderSettings.query_subject)
-    parser.add_argument("--width", type=int, default=ConvSettings.width)
-    parser.add_argument("--dropout", type=float, default=ConvSettings.dropout)
-    parser.add_argument("--pooling", choices=("mean", "segments", "flatten"), default=ConvSettings.pooling)
-    parser.add_argument("--segments", type=int, default=ConvSettings.segments)
+    parser.add_argument("--position", action="store_true",
+                        help="append the wrist's image position to every frame (2 extra feature columns)")
+    parser.add_argument("--asl-trim", type=float, default=None, metavar="HAND_SIZES",
+                        help="trim ASL signs to frames within this many hand sizes of the wrist's highest point (e.g. 1.5)")
+    parser.add_argument("--asl-split", choices=list(SPLITS), default=DEFAULT_SPLIT,
+                        help="ASL training data: 'signers' (default) trains on the training signers only, never on an "
+                             "evaluation sign; 'clips' trains on every clip the ASL val/test sets do not use (about 1.7x "
+                             "the clips; use with --gestures asl_all; ASL val/test then score seen signs)")
+    parser.add_argument("--augment", default="",
+                        help=f"training augmentation: 'all' or a comma list of {list(AUGMENTATIONS)} (default: none)")
     parser.add_argument("--weight-decay", type=float, default=TrainSettings.weight_decay)
+    add_model_arguments(parser)
+    return parser
+
+
+def main() -> None:
+    parser = build_parser()
     args = parser.parse_args()
     sys.stdout.reconfigure(line_buffering=True)
     ts = TrainSettings(background_weight=args.background_weight, steps=args.steps, seed=args.seed,
                        weight_decay=args.weight_decay)
-    model = ConvSettings(width=args.width, dropout=args.dropout, pooling=args.pooling, segments=args.segments)
+    try:
+        model = model_settings(args)
+    except ValueError as e:
+        parser.error(str(e))
     settings = EncoderSettings(train_gestures=gestures(args.gestures),
                                episode_gestures=args.episode_gestures, query_subject=args.query_subject,
-                               model=model)
+                               model=model, position=args.position, asl_trim=args.asl_trim, asl_split=args.asl_split,
+                               **augmentation(args.augment))
     print(f"{settings}\n{ts}\ndevice {default_device()}")
     train(settings, ts, RUNS_DIR / args.name)
 
