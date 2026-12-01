@@ -257,3 +257,37 @@ def test_augment_batch_draws_per_window_and_skips_empty_windows():
     assert len(np.unique(np.round(np.delete(turns, 2), 3))) == 5  # every window its own draw
     empty = np.zeros((0, 32, 44), np.float32)
     augment(empty, np.zeros((0, 32), bool), EncoderSettings(**augmentation("all")), np.random.default_rng(0))
+
+
+def test_mixed_sampler_dataset_weights_are_normalized():
+    sampler = MixedSampler({"ipn": recordings()}, dataclasses.replace(SETTINGS, dataset_weights=(("ipn", 3.0),)), 0)
+    np.testing.assert_allclose(sampler.weights, [1.0])
+
+
+def test_dataset_weights_are_checked():
+    with pytest.raises(ValueError, match="each training dataset"):
+        EncoderSettings(train_gestures=("C1F", "C2F"), dataset_weights=(("asl", 1.0),))  # ipn missing
+    with pytest.raises(ValueError, match="each training dataset"):
+        EncoderSettings(train_gestures=("C1F", "C2F"), dataset_weights=(("ipn", 1.0), ("nope", 1.0)))
+    EncoderSettings(train_gestures=("C1F", "C2F"), dataset_weights=(("ipn", 1.0), ("asl", 1.0)))  # extra: ignored
+    with pytest.raises(ValueError, match="positive"):
+        EncoderSettings(train_gestures=("C1F", "C2F"), dataset_weights=(("ipn", 0.0),))
+    from gesture.encoder.presets import gestures
+    s = EncoderSettings(train_gestures=gestures("asl_train+jester"), dataset_weights=(("asl", 0.7), ("jester", 0.3)))
+    assert dict(s.dataset_weights) == {"asl": 0.7, "jester": 0.3}
+
+
+def test_parse_weights():
+    from gesture.encoder.train import parse_weights
+    assert parse_weights("asl=0.7, jester=0.3") == (("asl", 0.7), ("jester", 0.3))
+    assert parse_weights("") == ()
+    with pytest.raises(ValueError, match="NAME=WEIGHT"):
+        parse_weights("asl")
+
+
+def test_evaluation_sets_drop_dataset_weights():
+    from gesture.encoder.eval_sets import EvalSet, episode_settings
+    from gesture.encoder.presets import gestures
+    run = EncoderSettings(train_gestures=gestures("asl_train+jester"), dataset_weights=(("asl", 0.7), ("jester", 0.3)))
+    zenodo = EvalSet("transfer/zenodo/5way", "zenodo", ("Z_U01",), ("Z01", "Z02", "Z03", "Z04", "Z05"), 5)
+    assert episode_settings(zenodo, run).dataset_weights == ()  # used to fail: zenodo has no weight

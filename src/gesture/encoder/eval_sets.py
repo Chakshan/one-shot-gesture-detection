@@ -71,10 +71,12 @@ class EvalSet:
 
 
 def episode_settings(eval_set: EvalSet, settings: EncoderSettings) -> EncoderSettings:
-    """The run's sampler settings for ``eval_set``: its gestures, ways and query rule, no background
-    and no training augmentation (every set, ``fit`` included, scores clean windows)."""
+    """The run's sampler settings for ``eval_set``: its gestures, ways and query rule, no background,
+    no training augmentation (every set, ``fit`` included, scores clean windows) and no dataset
+    weights (a set draws from one dataset; the weights only mix training datasets)."""
     return dataclasses.replace(settings, train_gestures=eval_set.gestures, episode_gestures=eval_set.ways,
-                               query_subject=eval_set.query_subject, background_windows=0, **NO_AUGMENTATION)
+                               query_subject=eval_set.query_subject, background_windows=0, dataset_weights=(),
+                               **NO_AUGMENTATION)
 
 
 def fit_sets(settings: EncoderSettings, data_dirs: Mapping[str, Path] | None = None) -> list[EvalSet]:

@@ -140,7 +140,7 @@ def test_span_augmentation_needs_resampled_windows():
 
 
 def test_registry():
-    assert set(ARCHITECTURES) == {"conv", "tcn"}
+    assert set(ARCHITECTURES) == {"conv", "tcn", "dual_shape"}
     assert architecture_of(SMALL).name == "tcn" and architecture_of(ConvSettings()).name == "conv"
     assert settings_type("TCNSettings") is TCNSettings and settings_type("ConvSettings") is ConvSettings
     assert isinstance(build_model(SMALL, 46), TCNEncoder)

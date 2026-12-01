@@ -1,9 +1,10 @@
 from dataclasses import dataclass
 from typing import Literal
 
-from gesture.data.datasets import dataset_of
+from gesture.data.datasets import DATASETS, dataset_of, datasets_of
 from gesture.encoder.inputs import WindowFeaturizer
 from gesture.encoder.models.conv import ConvSettings
+from gesture.encoder.models.dual_shape import DualShapeSettings
 from gesture.encoder.models.tcn import TCNSettings
 from gesture.encoder.presets import PRESETS
 from gesture.evaluation import EvalSettings
@@ -40,6 +41,11 @@ class EncoderSettings:
             speed change).
         augment_rotation_degrees: Per window, rotate it in the image plane by up to +-this angle.
             Rotation and the other augmentations leave the position columns alone.
+        dataset_weights: Share of training episodes drawn from each training dataset, as
+            ``((name, weight), ...)`` normalized to sum 1; every dataset of ``train_gestures`` must be
+            named. Empty (the default): proportional to each dataset's number of training gestures
+            (`gesture.encoder.sampler.MixedSampler`), which gives ASL's 802 signs 98% of the episodes
+            next to Jester's 17 classes. Weights of datasets not in ``train_gestures`` are ignored.
         position: Append the wrist's image position to every frame (`gesture.data.features`).
         asl_trim: Cut ASL sign segments to the frames within this many hand sizes of the wrist's
             highest point (`gesture.data.asl.trim_sign`), for training and every evaluation set
@@ -58,11 +64,12 @@ class EncoderSettings:
     min_support_presence: float = EvalSettings.min_demo_presence
     min_recent_presence: float = EvalSettings.min_recent_presence
     recent_window_s: float = EvalSettings.recent_window_s
-    model: ConvSettings | TCNSettings = ConvSettings()
+    model: ConvSettings | TCNSettings | DualShapeSettings = ConvSettings()
     augment_noise: float = 0.0
     augment_movement_scale: tuple[float, float] = (1.0, 1.0)
     augment_span: tuple[float, float] = (1.0, 1.0)
     augment_rotation_degrees: float = 0.0
+    dataset_weights: tuple[tuple[str, float], ...] = ()
     position: bool = False
     asl_trim: float | None = None
     asl_split: Literal["signers", "clips"] = "signers"
@@ -72,6 +79,17 @@ class EncoderSettings:
             dataset_of(code)  # raises for unknown codes
         if self.asl_split not in ASL_SPLITS:
             raise ValueError(f"asl_split must be one of {ASL_SPLITS}, got {self.asl_split!r}")
+        if self.dataset_weights:
+            # Copies with fewer gestures (one dataset's sampler, evaluation sets) keep the weights, so
+            # weights of datasets not trained on are allowed and ignored.
+            names = [name for name, _ in self.dataset_weights]
+            unknown = set(names) - set(DATASETS)
+            missing = set(datasets_of(self.train_gestures)) - set(names)
+            if unknown or missing or len(set(names)) != len(names):
+                raise ValueError(f"dataset_weights must name each training dataset "
+                                 f"({datasets_of(self.train_gestures)}) once, and only known datasets; got {names}")
+            if any(not w > 0 for _, w in self.dataset_weights):
+                raise ValueError(f"dataset_weights must be positive, got {self.dataset_weights}")
         if self.augment_span != (1.0, 1.0) and not self.featurizer.uses_seconds:
             raise ValueError(f"span (speed) augmentation needs windows whose length follows the gesture; "
                              f"{type(self.featurizer).__name__} ({type(self.model).__name__}) has a fixed length")

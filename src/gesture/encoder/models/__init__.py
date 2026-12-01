@@ -18,6 +18,7 @@ from torch import nn
 from gesture.data.features import NUM_FEATURES
 from gesture.encoder.inputs import WindowFeaturizer
 from gesture.encoder.models.conv import ConvEncoder, ConvSettings
+from gesture.encoder.models.dual_shape import DualShapeEncoder, DualShapeSettings
 from gesture.encoder.models.tcn import TCNEncoder, TCNSettings
 
 
@@ -42,6 +43,7 @@ class Architecture:
 
 ARCHITECTURES: dict[str, Architecture] = {a.name: a for a in (
     Architecture("conv", ConvSettings, ConvEncoder),
+    Architecture("dual_shape", DualShapeSettings, DualShapeEncoder),
     Architecture("tcn", TCNSettings, TCNEncoder),
 )}
 DEFAULT_ARCHITECTURE = "conv"

@@ -226,9 +226,10 @@ class MixedSampler:
     the same for every option within an episode and the loss never rewards them.
 
     Each dataset with training gestures gets an `EpisodeSampler` over its own gestures; an episode's
-    dataset is picked with probability proportional to its number of training gestures, so every
-    gesture is drawn about equally often. The pick uses its own random stream: with one dataset the
-    episodes are exactly those of a plain `EpisodeSampler` seeded with ``seed``.
+    dataset is picked with probability ``settings.dataset_weights`` (normalized), or by default
+    proportional to its number of training gestures, so every gesture is drawn about equally often.
+    The pick uses its own random stream: with one dataset the episodes are exactly those of a plain
+    `EpisodeSampler` seeded with ``seed``.
     """
 
     def __init__(self, recordings: Mapping[str, Sequence[Recording]], settings: EncoderSettings, seed: int,
@@ -242,7 +243,11 @@ class MixedSampler:
                                  f"{settings.episode_gestures}")
             self.samplers[name] = EpisodeSampler(recordings[name], dataclasses.replace(settings, train_gestures=codes),
                                                  rng, background_recordings)
-        sizes = np.array([len(s.settings.train_gestures) for s in self.samplers.values()], float)
+        if settings.dataset_weights:
+            given = dict(settings.dataset_weights)
+            sizes = np.array([given[name] for name in self.samplers], float)
+        else:
+            sizes = np.array([len(s.settings.train_gestures) for s in self.samplers.values()], float)
         self.weights = sizes / sizes.sum()
         self.choice_rng = np.random.default_rng([seed, 1])
 

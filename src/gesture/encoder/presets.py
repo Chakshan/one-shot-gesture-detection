@@ -9,6 +9,10 @@ Codes are from `gesture.data.datasets`; ``a+b`` is the union of two presets.
 - ``ipn12``: IPN's gestures without pointing (pointing has no consistent motion and an arbitrary
   extent, so it is never a gesture class).
 - ``zenodo``: every Zenodo gesture.
+- ``jester``: Jester's gestures minus those that are also IPN evaluation gestures (`JESTER_HELD_OUT`)
+  and its two non-gesture classes: 17 classes. IPN's 12 then stay unseen gestures; Zenodo's
+  vocabulary (NVGesture's) overlaps Jester's, so with ``jester`` in training Zenodo measures transfer
+  to new people and a new camera, not to unseen gestures.
 
 ASL pools are drawn by sign family, not by sign: 170 of the 918 kept glosses are variants of one
 word (74 families such as CARROT1/2/3; `asl_family`), and some variants look nearly identical. So
@@ -21,7 +25,7 @@ import re
 
 import numpy as np
 
-from gesture.data.datasets import ASL, IPN, ZENODO, dataset_of
+from gesture.data.datasets import ASL, IPN, JESTER, ZENODO, dataset_of, jester_code
 
 ASL_POOL_SIZE = 50
 ASL_POOL_SEED = 0
@@ -47,11 +51,22 @@ def asl_pools(size: int = ASL_POOL_SIZE, seed: int = ASL_POOL_SEED) -> dict[str,
             "asl_val": tuple(sorted(pool[:size])), "asl_test": tuple(sorted(pool[size:]))}
 
 
+JESTER_HELD_OUT = tuple(jester_code(label) for label in (
+    # IPN's throws (TUP, TDN, TLT, TRT) are swipes of the whole hand.
+    "Swiping Left", "Swiping Right", "Swiping Down", "Swiping Up",
+    # IPN's zoom in / out (ZIN, ZOT).
+    "Zooming In With Full Hand", "Zooming Out With Full Hand", "Zooming In With Two Fingers",
+    "Zooming Out With Two Fingers",
+    # Not gestures.
+    "No gesture", "Doing other things"))
+"""Jester classes never trained on: IPN evaluation gestures under another name, and non-gestures."""
+
 PRESETS: dict[str, tuple[str, ...]] = {
     **asl_pools(),
     "asl_all": tuple(c for c in ASL.classes if c != "A00"),
     "ipn12": tuple(c for c in IPN.classes if c not in ("NOG", "P1F", "P2F")),
     "zenodo": tuple(c for c in ZENODO.classes if c != "Z00"),
+    "jester": tuple(c for c in JESTER.classes if c != "J00" and c not in JESTER_HELD_OUT),
 }
 
 

@@ -17,7 +17,7 @@ since evaluation episodes have no background windows. Fuller scoring of checkpoi
 `gesture.encoder.evaluate`.
 
 Run ``uv run python -m gesture.encoder.train <run> --gestures <preset> [--seed N] [--background-weight 0]
-[--augment all] [--model tcn]`` (presets: `gesture.encoder.presets`; augmentations:
+[--augment all] [--dataset-weights asl=0.65,jester=0.35] [--model dual_shape]`` (presets: `gesture.encoder.presets`; augmentations:
 `gesture.encoder.settings.AUGMENTATIONS`, applied to training episodes only; architectures:
 `gesture.encoder.models.ARCHITECTURES`, default ``conv``, each with its own input windows); output goes to ``runs/<run>/`` (``settings.json``, which
 also records the git commit and whether tracked files had uncommitted changes, ``metrics.csv``,
@@ -44,6 +44,7 @@ from gesture.encoder.eval_sets import logged_sets
 from gesture.encoder.losses import background_loss, prototype_loss, squared_distances
 from gesture.encoder.models import ARCHITECTURES, DEFAULT_ARCHITECTURE, build_model, settings_type
 from gesture.encoder.models.conv import ConvSettings
+from gesture.encoder.models.dual_shape import DualShapeSettings
 from gesture.encoder.models.tcn import TCNSettings
 from gesture.encoder.presets import gestures
 from gesture.encoder.sampler import Episode, MixedSampler, RecordingPool
@@ -122,7 +123,16 @@ def _tuples(d: dict) -> dict:
 def load_checkpoint(path: Path, device: torch.device = torch.device("cpu")) -> tuple[torch.nn.Module, EncoderSettings]:
     """Model (in eval mode) and settings saved by `train`."""
     ckpt = torch.load(path, map_location=device, weights_only=True)
-    s = ckpt["settings"]
+    s = dict(ckpt["settings"])
+    if s.get("preprocessing", "legacy") != "legacy" or s.get("motion_preprocessing", False):
+        raise ValueError("checkpoint requires archived experimental preprocessing; use its saved source snapshot")
+    if s.pop("drift_episodes", 0):
+        raise ValueError("checkpoint requires archived drift augmentation; use its saved source snapshot")
+    for key in ("drift_signs", "drift_travel", "preprocessing", "preprocessing_fingerprint",
+                "preprocessing_datasets", "motion_preprocessing", "motion_weights", "motion_min_track_presence",
+                "motion_presence_scope", "motion_association", "motion_max_gap_s", "motion_min_train_presence",
+                "motion_fingerprint"):
+        s.pop(key, None)
     model_settings = settings_type(ckpt["model_type"])(**_tuples(s["model"]))
     settings = EncoderSettings(**_tuples({k: v for k, v in s.items() if k != "model"}), model=model_settings)
     model = build_model(settings.model, settings.num_features).to(device)
@@ -207,7 +217,10 @@ def train(settings: EncoderSettings, ts: TrainSettings, run_dir: Path, source: S
 
 SHARED_MODEL_OPTIONS = ("width", "dropout")
 """Command-line options every architecture's settings take (``--width``, ``--dropout``)."""
-MODEL_OPTIONS: dict[str, tuple[str, ...]] = {"conv": ("pooling", "segments"), "tcn": ("dilations",)}
+MODEL_OPTIONS: dict[str, tuple[str, ...]] = {
+    "conv": ("pooling", "segments"), "tcn": ("dilations",),
+    "dual_shape": ("pooling", "segments", "dynamic_width", "dynamic_embedding_dim", "dynamic_weight", "smoothing_kernel"),
+}
 """Each architecture's own options, named like its settings fields; an architecture missing here takes
 only the shared ones. A new option needs its ``group.add_argument`` in `add_model_arguments` too."""
 
@@ -221,8 +234,15 @@ def add_model_arguments(parser: argparse.ArgumentParser) -> None:
     group.add_argument("--width", type=int, help=f"channels per frame (default {ConvSettings.width})")
     group.add_argument("--dropout", type=float, help=f"dropout inside the blocks (default {ConvSettings.dropout})")
     group.add_argument("--pooling", choices=("mean", "segments", "flatten"),
-                       help=f"conv only: how frames are pooled (default {ConvSettings.pooling})")
-    group.add_argument("--segments", type=int, help=f"conv only: parts for --pooling segments (default {ConvSettings.segments})")
+                       help="conv / dual_shape: how frames are pooled (defaults: mean / segments)")
+    group.add_argument("--segments", type=int, help=f"conv / dual_shape: parts for segment pooling (default {ConvSettings.segments})")
+    group.add_argument("--dynamic-width", type=int, help=f"dual_shape: dynamic branch channels (default {DualShapeSettings.dynamic_width})")
+    group.add_argument("--dynamic-embedding-dim", type=int,
+                       help=f"dual_shape: dynamic embedding dimensions (default {DualShapeSettings.dynamic_embedding_dim})")
+    group.add_argument("--dynamic-weight", type=float,
+                       help=f"dual_shape: fixed dynamic share of squared distance (default {DualShapeSettings.dynamic_weight})")
+    group.add_argument("--smoothing-kernel", type=int,
+                       help=f"dual_shape: odd dynamic smoothing width in resampled frames (default {DualShapeSettings.smoothing_kernel})")
     group.add_argument("--dilations", type=int, nargs="+",
                        help=f"tcn only: one causal block per dilation (default {' '.join(map(str, TCNSettings.dilations))}, "
                             f"a {TCNSettings().receptive_field}-frame receptive field)")
@@ -260,9 +280,24 @@ def build_parser() -> argparse.ArgumentParser:
                              "the clips; use with --gestures asl_all; ASL val/test then score seen signs)")
     parser.add_argument("--augment", default="",
                         help=f"training augmentation: 'all' or a comma list of {list(AUGMENTATIONS)} (default: none)")
+    parser.add_argument("--dataset-weights", default="", metavar="NAME=W,...",
+                        help="share of episodes per training dataset, e.g. asl=0.7,jester=0.3 (normalized; "
+                             "default: proportional to each dataset's number of training gestures)")
     parser.add_argument("--weight-decay", type=float, default=TrainSettings.weight_decay)
     add_model_arguments(parser)
     return parser
+
+
+def parse_weights(spec: str) -> tuple[tuple[str, float], ...]:
+    """``"asl=0.7,jester=0.3"`` -> ``(("asl", 0.7), ("jester", 0.3))``; ``""`` -> ``()``."""
+    pairs = []
+    for item in filter(None, spec.split(",")):
+        name, _, weight = item.partition("=")
+        try:
+            pairs.append((name.strip(), float(weight)))
+        except ValueError:
+            raise ValueError(f"bad dataset weight {item!r}; expected NAME=WEIGHT") from None
+    return tuple(pairs)
 
 
 def main() -> None:
@@ -278,7 +313,7 @@ def main() -> None:
     settings = EncoderSettings(train_gestures=gestures(args.gestures),
                                episode_gestures=args.episode_gestures, query_subject=args.query_subject,
                                model=model, position=args.position, asl_trim=args.asl_trim, asl_split=args.asl_split,
-                               **augmentation(args.augment))
+                               dataset_weights=parse_weights(args.dataset_weights), **augmentation(args.augment))
     print(f"{settings}\n{ts}\ndevice {default_device()}")
     train(settings, ts, RUNS_DIR / args.name)
 
