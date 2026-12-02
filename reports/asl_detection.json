@@ -1,0 +1,173 @@
+{
+  "description": "Presentation settings only. Model selection and thresholds remain in the frozen experiment artifacts.",
+  "labels": {
+    "architecture": {
+      "conv": "Conv",
+      "dual_shape": "Dual-shape",
+      "dtw": "DTW"
+    },
+    "configuration": {
+      "conv_bg0": "Conv · BG 0",
+      "conv_bg1": "Conv · BG 1",
+      "dual_shape_bg0": "Dual-shape · BG 0",
+      "dual_shape_bg0.3": "Dual-shape · BG 0.3",
+      "dtw": "DTW"
+    }
+  },
+  "tables": [
+    {
+      "name": "main_test",
+      "title": "Main results — held-out test",
+      "filters": {
+        "policy": "budget_0.5",
+        "group": "all",
+        "condition": "pooled",
+        "cohort": "main",
+        "split": "test"
+      },
+      "expected_seeds": [
+        0,
+        1,
+        2
+      ],
+      "columns": "detection"
+    },
+    {
+      "name": "validation",
+      "title": "Validation — reported separately",
+      "filters": {
+        "policy": "budget_0.5",
+        "group": "all",
+        "condition": "pooled",
+        "cohort": "main",
+        "split": "validation"
+      },
+      "expected_seeds": [
+        0,
+        1,
+        2
+      ],
+      "columns": "detection"
+    },
+    {
+      "name": "seed0_grid",
+      "title": "Initial background-weight grid — held-out test, seed 0",
+      "filters": {
+        "policy": "budget_0.5",
+        "group": "all",
+        "condition": "pooled",
+        "cohort": [
+          "main",
+          "grid"
+        ],
+        "split": "test",
+        "seed": [
+          0,
+          null
+        ]
+      },
+      "expected_seeds": [
+        0
+      ],
+      "columns": "detection"
+    }
+  ],
+  "figures": [
+    {
+      "name": "recall_fp",
+      "kind": "recall_fp",
+      "title": "Held-out test: recall and actual false-positive rate",
+      "filters": {
+        "policy": "budget_0.5",
+        "group": "all",
+        "condition": "pooled",
+        "cohort": "main",
+        "split": "test"
+      },
+      "expected_seeds": [
+        0,
+        1,
+        2
+      ],
+      "validation_ceiling": 0.5,
+      "size": [
+        8,
+        5
+      ]
+    },
+    {
+      "name": "validation_test",
+      "kind": "validation_test",
+      "title": "Generalization from validation to test",
+      "filters": {
+        "policy": "budget_0.5",
+        "group": "all",
+        "condition": "pooled",
+        "cohort": "main"
+      },
+      "expected_seeds": [
+        0,
+        1,
+        2
+      ],
+      "size": [
+        12,
+        5
+      ]
+    }
+  ],
+  "style": {
+    "font_size": 10,
+    "dpi": 180,
+    "formats": [
+      "png",
+      "pdf",
+      "svg"
+    ],
+    "colors": {
+      "conv_bg0": "#4477aa",
+      "conv_bg1": "#66aadd",
+      "dual_shape_bg0": "#cc6677",
+      "dual_shape_bg0.3": "#aa3377",
+      "dtw": "#228833"
+    }
+  },
+  "column_sets": {
+    "detection": [
+      {
+        "key": "architecture",
+        "label": "Architecture",
+        "format": "text"
+      },
+      {
+        "key": "background_weight",
+        "label": "BG weight",
+        "format": "number",
+        "decimals": 1
+      },
+      {
+        "key": "n",
+        "label": "Seeds",
+        "format": "text"
+      },
+      {
+        "key": "recall",
+        "label": "Recall (%)",
+        "format": "percent",
+        "decimals": 1
+      },
+      {
+        "key": "false_positives_per_minute",
+        "label": "FP/min",
+        "format": "number",
+        "decimals": 2
+      },
+      {
+        "key": "f1",
+        "label": "F1",
+        "format": "number",
+        "decimals": 3
+      }
+    ]
+  }
+}
