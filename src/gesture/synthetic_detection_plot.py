@@ -48,7 +48,7 @@ def plot_diagnostics(out, methods, points, timeline, manifest, events, title=Non
         ax.set_xlabel("Stream time (seconds)")
     legend = [Line2D([],[],color=c,label=code.removeprefix("A_")) for code,c in colors.items()]
     legend += [Line2D([],[],color="#242a32",label="Nearest score"),
-               Line2D([],[],color="#b32c35",ls="--",label="Same-example max-F1 threshold"),
+               Line2D([],[],color="#b32c35",ls="--",label="Fitted max-F1 threshold"),
                Patch(color="#a8adb5",alpha=.4,label="Hand-presence gate closed"),
                Patch(color="#e9aa30",alpha=.3,label="Unregistered sign interval"),
                Line2D([],[],color="#1b846a",marker="^",ls="",label="True positive"),
@@ -56,6 +56,6 @@ def plot_diagnostics(out, methods, points, timeline, manifest, events, title=Non
                Line2D([],[],color="#7b3fb5",marker="^",ls="",label="Grace TP during another target")]
     fig.legend(handles=legend,loc="outside lower center",ncol=4,fontsize=9)
     fig.suptitle((title or "Pipeline check on one paired validation example · thresholds fitted on these same streams")+"\n"
-                 "Colored bands: target intervals; dotted lines: source joins. Five unique targets, repeated across conditions.",fontsize=12)
+                 f"Colored bands: target intervals; dotted lines: source joins. {len(vocabulary)} unique targets, repeated across conditions.",fontsize=12)
     fig.savefig(out/"diagnostics.png",dpi=140)
     plt.close(fig)
