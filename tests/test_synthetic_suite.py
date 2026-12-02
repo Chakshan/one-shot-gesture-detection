@@ -2,6 +2,7 @@
 
 import dataclasses
 import json
+from collections import Counter
 
 import numpy as np
 import pytest
@@ -11,7 +12,8 @@ from test_synthetic import frozen_example,sources
 from gesture.data.audit import audit,write_audit
 from gesture.data.recording import VideoInfo,list_videos,load_recording,save_recording,save_video_index
 from gesture.data.synthetic import ExampleSettings,Sources,build
-from gesture.data.synthetic_suite import choose_pairs,generate_suite,merge_ranges,source_usage
+from gesture.data.synthetic_suite import balanced_pairs,choose_pairs,eligible_pairs,generate_suite,merge_ranges,source_usage
+from gesture.data.synthetic_selection import SelectionHistory
 from gesture.encoder.models import build_model
 from gesture.encoder.models.conv import ConvSettings
 from gesture.encoder.presets import PRESETS
@@ -54,6 +56,74 @@ def test_pair_selection_covers_people_without_model_scores_and_is_order_invarian
     assert len({p[k]for p in pairs for k in ("demo_subject","stream_subject")})==5
     assert len({p["stream_subject"]for p in pairs})==3
     assert all(p["common_signs"]>=10 and p["demo_subject"]!=p["stream_subject"]for p in pairs)
+
+
+def test_expanded_pairs_balance_people_and_respect_ten_way_limits():
+    # The two smaller sign inventories overlap by only four signs, like the real pool's constraint.
+    inventories={"a":range(12),"b":range(20),"c":range(20),"d":range(20),"e":range(8,20)}
+    instances=[{"subject":p,"label":str(i),"support_eligible":True}
+               for p,labels in inventories.items() for i in labels]
+    assert len(eligible_pairs(instances,5))==18
+    assert len(eligible_pairs(instances,10))==12
+    five=balanced_pairs(instances,5)
+    assert five==balanced_pairs(instances[::-1],5)
+    for role in ("demo_subject","stream_subject"):
+        counts=Counter(p[role] for p in five)
+        assert set(counts)==set(inventories) and sorted(counts.values())==[2,2,2,3,3]
+    ten=balanced_pairs(instances,10)
+    assert ten==eligible_pairs(instances,10)
+    assert {p["stream_subject"] for p in ten}=={"b","c","d"}
+    with pytest.raises(ValueError,match="found 12"):
+        balanced_pairs(instances,10,count=13)
+
+
+def test_coverage_selection_prefers_less_used_signs_and_recordings():
+    history=SelectionHistory()
+    history.target_signs.update({"a":3,"b":1})
+    history.distractor_signs.update({"a":0,"b":8})
+    assert history.labels(["a","b","c"],2,"P","target",np.random.default_rng(0))==["c","b"]
+    assert set(history.labels(["a","b","c"],2,"P","distractor",np.random.default_rng(0)))=={"a","c"}
+    history.person_signs["P","x","target"]=2
+    assert history.labels(["x","y"],1,"P","target",np.random.default_rng(0))==["y"]
+    history.recordings["used"]=1
+    assert history.recording([{"video":"used"},{"video":"new"}],np.random.default_rng(0))["video"]=="new"
+
+
+def test_expanded_suite_has_24_reproducible_cases_with_five_second_buffers(suite_sources,tmp_path):
+    protocol,dirs=suite_sources
+    one,two=tmp_path/"expanded_one",tmp_path/"expanded_two"
+    a=generate_suite(one,protocol,dirs,layout="expanded")
+    b=generate_suite(two,protocol,dirs,layout="expanded")
+    assert a==b and a["suite_version"]==2 and len(a["cases"])==24
+    assert Counter(c["ways"] for c in a["cases"].values())=={5:12,10:12}
+    assert sum(c["seconds_per_condition"] for c in a["cases"].values())==36*60
+    assert a["coverage"]["all"]["target_events_per_condition"]==180
+    assert not a["coverage"]["all"]["available_signs_not_used_as_targets"]
+    assert len(a["coverage"]["5way"]["stream_cases_by_person"])==5
+    assert a["coverage"]["all"]["target_events_below_demo_presence_rule"]>0
+    assert {p.relative_to(one):p.read_bytes() for p in one.rglob("*") if p.is_file()}=={
+        p.relative_to(two):p.read_bytes() for p in two.rglob("*") if p.is_file()}
+    _,cases=read_suite(one,protocol,dirs)
+    from gesture.config import FPS
+    from gesture.encoder.models.tcn import TCNSettings
+    assert TCNSettings().receptive_field/FPS<5
+    for case in cases.values():
+        m=case["manifest"]
+        assert m["settings"]["replacement_margin_s"]==5
+        targets=[p for p in m["streams"]["mixed"] if p["kind"]=="target"]
+        for slot in m["replacement_slots"]:
+            distances=[max(slot["start"]-p["end"],p["start"]-slot["end"]) for p in targets]
+            assert min(distances)>=5*FPS
+        control,mixed=case["recordings"]["control"],case["recordings"]["mixed"]
+        # Full default-TCN history plus the existing 0.5s late-detection grace is unchanged.
+        for row in case["timeline"]["mixed"]:
+            if row["activity"]=="target":
+                a=max(0,row["start"]-TCNSettings().receptive_field)
+                b=min(control.num_frames,row["end"]+round(.5*FPS))
+                np.testing.assert_equal(control.landmarks[a:b],mixed.landmarks[a:b])
+                np.testing.assert_array_equal(control.present[a:b],mixed.present[a:b])
+    with pytest.raises(FileExistsError):
+        generate_suite(one,protocol,dirs,layout="expanded")
 
 
 def test_explicit_ten_way_case_keeps_poor_tracking_and_rates(suite_sources):

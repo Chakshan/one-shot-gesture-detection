@@ -1,13 +1,16 @@
-"""Freeze six paired validation cases: three signer pairs x five/ten registered signs.
+"""Freeze paired synthetic validation cases with explicit coverage and source reuse.
 
     .venv/bin/python -m gesture.data.synthetic_suite --out runs/asl_synthetic_v1/suite_s0
+    .venv/bin/python -m gesture.data.synthetic_suite --layout expanded --out runs/asl_synthetic_v2/suite_s0
 
 Each case has a control/mixed pair and its own original cross-person demonstrations.
 5-way: 60s, five unique target events, two unregistered signs. 10-way: 120s, ten target
 events, four unregistered signs. Source-frame reuse is forbidden within each stream and
 explicitly measured across cases. Selection uses source eligibility, never model scores.
 No training/test sources, inference, interpolation, or tracking-quality filtering of
-ASL stream performances. Generated outputs are immutable; use a new directory to repeat.
+ASL stream performances. The expanded layout has twelve cases per vocabulary size,
+balanced eligible signer pairs, coverage-based ASL selection and five-second replacement
+buffers. Generated outputs are immutable; use a new directory to repeat.
 """
 
 import argparse
@@ -16,13 +19,14 @@ import html
 import itertools
 import json
 import tempfile
-from collections import defaultdict
+from collections import Counter,defaultdict
 from pathlib import Path
 
 from gesture.config import ASL_DIR,FPS,IPN_DIR,REPO_ROOT
 from gesture.data.audit import digest,json_text
 from gesture.data.synthetic import ExampleSettings,Sources,write_example
 from gesture.data.synthetic_metadata import CASE_MANIFEST
+from gesture.data.synthetic_selection import SelectionHistory
 
 
 def choose_pairs(instances,count=3):
@@ -43,6 +47,71 @@ def choose_pairs(instances,count=3):
     # eligible is sorted; max keeps the earliest lexicographic combination on objective ties.
     chosen=max(itertools.combinations(eligible,count),key=rank)
     return sorted(chosen,key=lambda r:(-r["common_signs"],r["demo_subject"],r["stream_subject"]))
+
+
+def eligible_pairs(instances,ways):
+    """Require enough shared targets and distinct stream signs for two distractors/minute."""
+    streams,supports=defaultdict(set),defaultdict(set)
+    for row in instances:
+        streams[row["subject"]].add(row["label"])
+        if row["support_eligible"]:
+            supports[row["subject"]].add(row["label"])
+    return [{"demo_subject":a,"stream_subject":b,"common_signs":len(supports[a]&streams[b])}
+            for a in sorted(supports) for b in sorted(streams)
+            if a!=b and len(streams[b])>=ways+ways*2//5 and len(supports[a]&streams[b])>=ways]
+
+
+def balanced_pairs(instances,ways,count=12):
+    eligible=eligible_pairs(instances,ways)
+    if not isinstance(count,int) or count<1 or len(eligible)<count:
+        raise ValueError(f"need {count} eligible {ways}-way signer pairs; found {len(eligible)}")
+    people=sorted({r["subject"] for r in instances})
+    def rank(group):
+        demos=Counter(p["demo_subject"] for p in group)
+        streams=Counter(p["stream_subject"] for p in group)
+        # Lexicographically maximize sorted counts: cover people, then balance their exposure.
+        return (tuple(sorted(streams[p] for p in people)),tuple(sorted(demos[p] for p in people)),
+                sum(p["common_signs"] for p in group))
+    # Source eligibility only, deterministic lexicographic ties; no model scores or tracking filter.
+    return list(max(itertools.combinations(eligible,count),key=rank))
+
+
+def suite_coverage(examples,sources,instances):
+    available_signs={r["label"] for r in instances}
+    coverage={"available_asl_recordings":len(instances),"available_asl_signs":len(available_signs),
+              "available_asl_people":sorted({r["subject"] for r in instances}),
+              "eligible_pair_counts":{f"{ways}way":len(eligible_pairs(instances,ways)) for ways in (5,10)}}
+    for ways in (None,5,10):
+        selected=[m for m in examples.values() if ways is None or m["settings"]["ways"]==ways]
+        demo_people,stream_people=Counter(),Counter()
+        signs={role:set() for role in ("target","distractor","demonstration")}
+        recordings={role:set() for role in signs}
+        target_events=poor_tracking=0
+        for m in selected:
+            demo_people[m["demo_subject"]]+=1
+            stream_people[m["stream_asl_subject"]]+=1
+            for demo in m["demonstrations"]:
+                signs["demonstration"].add(demo["label"])
+                recordings["demonstration"].add(demo["video"])
+            for part in m["streams"]["mixed"]:
+                if part["dataset"]!="asl":
+                    continue
+                rec=sources.get("asl",part["video"])
+                code,a,b=next((str(c),int(a),int(b)) for c,(a,b) in zip(rec.labels,rec.bounds) if c!="A00")
+                role=part["kind"]
+                signs[role].add(code);recordings[role].add(rec.video)
+                if role=="target":
+                    target_events+=1
+                    poor_tracking+=int(rec.present[a:b].mean()<sources.manifest["rules"]["min_demo_presence"])
+        coverage["all" if ways is None else f"{ways}way"]={
+            "cases":len(selected),"demo_cases_by_person":dict(sorted(demo_people.items())),
+            "stream_cases_by_person":dict(sorted(stream_people.items())),
+            "target_events_per_condition":target_events,
+            "target_events_below_demo_presence_rule":poor_tracking,
+            "unique_signs_by_role":{k:sorted(v) for k,v in signs.items()},
+            "unique_recordings_by_role":{k:len(v) for k,v in recordings.items()},
+            "available_signs_not_used_as_targets":sorted(available_signs-signs["target"])}
+    return coverage
 
 
 def merge_ranges(ranges):
@@ -106,35 +175,54 @@ def source_usage(cases,sources):
     return rows,summary
 
 
-def generate_suite(out,protocol=REPO_ROOT/"protocols/asl_synthetic_v1",data_dirs=None,seed=0,pair_count=3):
+def generate_suite(out,protocol=REPO_ROOT/"protocols/asl_synthetic_v1",data_dirs=None,seed=0,pair_count=3,layout="pilot"):
     if out.exists():
         raise FileExistsError(f"{out} exists; choose a new output directory")
     sources=Sources(protocol,data_dirs or {"asl":ASL_DIR,"ipn":IPN_DIR})
-    pairs=choose_pairs(sources.asl_instances(),pair_count)
+    if layout not in ("pilot","expanded"):
+        raise ValueError("layout must be pilot or expanded")
+    instances=sources.asl_instances()
+    if layout=="pilot":
+        pairs=choose_pairs(instances,pair_count)
+        plan=[(f"pair_{i+1}_{ways}way",pair,ways) for i,pair in enumerate(pairs) for ways in (5,10)]
+        selection=None
+        margin=3.
+    else:
+        by_ways={ways:balanced_pairs(instances,ways) for ways in (5,10)}
+        pairs={f"{ways}way":group for ways,group in by_ways.items()}
+        plan=[(f"case_{i+1:02d}_{ways}way",by_ways[ways][i],ways) for i in range(12) for ways in (5,10)]
+        selection=SelectionHistory()
+        margin=5.
     out.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".suite-",dir=out.parent)as temporary:
         stage=Path(temporary)
         specs,examples={},{}
-        for i,pair in enumerate(pairs):
-            for j,ways in enumerate((5,10)):
-                case_id=f"pair_{i+1}_{ways}way"
-                relative=f"cases/{case_id}"
-                settings=ExampleSettings(seed=seed+2*i+j,seconds=12.*ways,ways=ways,distractor_events=ways*2//5,
-                                         demo_subject=pair["demo_subject"],stream_subject=pair["stream_subject"])
-                print(f"Generating {case_id}: {pair['demo_subject']} -> {pair['stream_subject']}",flush=True)
-                m=write_example(sources,settings,stage/relative)
-                examples[case_id]=m
-                specs[case_id]={"path":relative,"case_manifest_sha256":digest(stage/relative/CASE_MANIFEST),
-                                "ways":ways,"seconds_per_condition":settings.seconds,"seed":settings.seed,
-                                "demo_subject":pair["demo_subject"],"stream_subject":pair["stream_subject"],
-                                "vocabulary":m["vocabulary"],"distractor_events":settings.distractor_events}
+        for i,(case_id,pair,ways) in enumerate(plan):
+            relative=f"cases/{case_id}"
+            settings=ExampleSettings(seed=seed+i,seconds=12.*ways,ways=ways,distractor_events=ways*2//5,
+                                     replacement_margin_s=margin,
+                                     demo_subject=pair["demo_subject"],stream_subject=pair["stream_subject"])
+            print(f"Generating {case_id}: {pair['demo_subject']} -> {pair['stream_subject']}",flush=True)
+            m=write_example(sources,settings,stage/relative,selection)
+            if selection is not None:
+                selection.observe(m,sources)
+            examples[case_id]=m
+            specs[case_id]={"path":relative,"case_manifest_sha256":digest(stage/relative/CASE_MANIFEST),
+                            "ways":ways,"seconds_per_condition":settings.seconds,"seed":settings.seed,
+                            "demo_subject":pair["demo_subject"],"stream_subject":pair["stream_subject"],
+                            "vocabulary":m["vocabulary"],"distractor_events":settings.distractor_events}
         rows,usage=source_usage(examples,sources)
-        manifest={"schema_version":1,"purpose":"small fixed validation suite; no held-out performance claims",
+        manifest={"schema_version":1,"purpose":"fixed development validation suite; no held-out performance claims",
+                  "layout":layout,"suite_version":2 if layout=="expanded" else 1,
                   "seed":seed,"pairs":pairs,"cases":specs,"case_order":list(specs),"conditions":["control","mixed"],
                   "protocol_sha256":{n:digest(protocol/n)for n in ("splits.json","recordings.csv")},
                   "code_sha256":digest(Path(__file__)),"source_usage":usage,
-                  "pair_selection_rule":"maximize participant coverage, then distinct stream people, distinct demo people, common signs; lexicographic ties",
+                  "pair_selection_rule":("balance stream-person counts, then demo-person counts, then common signs; lexicographic ties"
+                                         if layout=="expanded" else
+                                         "maximize participant coverage, then distinct stream people, distinct demo people, common signs; lexicographic ties"),
+                  "coverage":suite_coverage(examples,sources,instances),
                   "rules":{"seconds_per_target":12,"distractors_per_minute":2,"adjacent_gap_s":.3,
+                           "replacement_margin_s":margin,
                            "background_crop_min_presence":.5,"stream_tracking_filter":"none",
                            "background_reuse":"forbidden within a stream; measured across cases"}}
         (stage/"suite.json").write_text(json_text(manifest))
@@ -154,9 +242,24 @@ def write_suite_report(out,m):
            f"Duration: {total:.1f} minutes per condition; {2*total:.1f} evaluated minutes including paired sharing.",
            "No training/test sources. All assigned stream performances retain original tracking gaps.",
            "One 0.3s adjacent-target gap per case; other targets are sparse. No model scores used for selection.",""]
+    if "replacement_margin_s" in m["rules"]:
+        lines.insert(-1,f"Replacement buffers: {m['rules']['replacement_margin_s']:g}s before/after each distractor, measured to target clip edges.")
     for case_id,c in m["cases"].items():
         lines.append(f"{case_id}: {c['demo_subject']} -> {c['stream_subject']}; {c['ways']} signs; "
                      f"{c['seconds_per_condition']:g}s per condition; {c['distractor_events']} distractors in mixed; seed {c['seed']}.")
+    if "coverage" in m:
+        coverage=m["coverage"]
+        lines += ["","ASL coverage (paired target performances counted once)",
+                  f"Available: {coverage['available_asl_recordings']} clips; {coverage['available_asl_signs']} signs; "
+                  f"{len(coverage['available_asl_people'])} people."]
+        for group in ("all","5way","10way"):
+            c=coverage[group]
+            lines += [f"  {group}: {c['cases']} cases; {c['target_events_per_condition']} target events per condition; "
+                      f"{len(c['unique_signs_by_role']['target'])} distinct target signs; "
+                      f"{c['unique_recordings_by_role']['target']} distinct target recordings.",
+                      f"    Stream cases: {c['stream_cases_by_person']}",f"    Demo cases: {c['demo_cases_by_person']}",
+                      f"    Target performances below the demo-presence threshold (retained): {c['target_events_below_demo_presence_rule']}"]
+        lines.append(f"  Validation signs not used as targets: {coverage['all']['available_signs_not_used_as_targets']}")
     lines += ["","Unique source usage (includes saved demonstrations; paired footage collapsed)"]
     for dataset in ("asl","ipn"):
         u=m["source_usage"][dataset]
@@ -172,11 +275,23 @@ def write_suite_report(out,m):
     body="".join(f"<tr><td>{html.escape(case_id)}</td><td>{html.escape(c['demo_subject'])} → {html.escape(c['stream_subject'])}</td>"
                  f"<td>{c['ways']}</td><td>{c['seconds_per_condition']:g}s</td><td><a href='{c['path']}/preview.html'>Preview</a> · "
                  f"<a href='{c['path']}/report.txt'>Details</a></td></tr>"for case_id,c in m["cases"].items())
+    coverage_html=""
+    if "coverage" in m:
+        coverage=m["coverage"]
+        c=coverage["all"]
+        coverage_html=(f"<p>{c['target_events_per_condition']} target events per condition, "
+                       f"{len(c['unique_signs_by_role']['target'])} distinct signs and "
+                       f"{c['unique_recordings_by_role']['target']} distinct target recordings. "
+                       f"Five-way streams cover {len(coverage['5way']['stream_cases_by_person'])} people; "
+                       f"ten-way streams cover {len(coverage['10way']['stream_cases_by_person'])} people.</p>"
+                       "<p>Control and mixed streams share target performances and most background. "
+                       "Source footage is also reused across cases; generated minutes are not independent exposure.</p>")
     (out/"index.html").write_text("<!doctype html><html lang='en'><meta charset='utf-8'><title>ASL validation suite</title>"
         "<style>body{max-width:1050px;margin:36px auto;padding:0 20px;font:16px/1.6 system-ui;background:#10151e;color:#ecf2fc}"
         "table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:12px;border-bottom:1px solid #44546b}a{color:#64dbcd}</style>"
         f"<h1>{len(m['cases'])} paired validation cases</h1><p>Each case has matching control/mixed streams. Five targets per minute; "
         "the 10-sign cases run twice as long. These are source-linked landmarks, with tracking gaps preserved.</p>"
+        +coverage_html+
         "<table><thead><tr><th>Case</th><th>Demonstrations → stream</th><th>Signs</th><th>Each stream</th><th>Inspect</th></tr></thead><tbody>"
         +body+"</tbody></table><p><a href='report.txt'>Source usage report</a> · <a href='suite.json'>Frozen suite manifest</a></p></html>")
 
@@ -187,10 +302,12 @@ def main():
     parser.add_argument("--protocol",type=Path,default=REPO_ROOT/"protocols/asl_synthetic_v1")
     parser.add_argument("--data-dir",type=Path)
     parser.add_argument("--seed",type=int,default=0)
+    parser.add_argument("--layout",choices=("pilot","expanded"),default="pilot",
+                        help="pilot: original six cases; expanded: twelve cases per vocabulary size with 5s buffers")
     args=parser.parse_args()
     dirs={d:args.data_dir/d for d in ("asl","ipn")}if args.data_dir else None
     try:
-        generate_suite(args.out,args.protocol,dirs,args.seed)
+        generate_suite(args.out,args.protocol,dirs,args.seed,layout=args.layout)
     except (OSError,ValueError,KeyError)as exc:
         parser.exit(1,f"suite generation failed: {exc}\n")
     print(f"Saved {args.out}/index.html")

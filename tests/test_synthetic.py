@@ -139,6 +139,20 @@ def test_verification_catches_corrupt_target_annotation_and_mapping(frozen_examp
         verify(src, streams, timelines, bad)
 
 
+def test_verification_checks_replacement_slots_and_isolation(frozen_example):
+    protocol,dirs=frozen_example
+    src=Sources(protocol,dirs)
+    streams,timelines,manifest=build(src,ExampleSettings(replacement_margin_s=5))
+    bad=copy.deepcopy(manifest)
+    bad["replacement_slots"][0]["start"]-=1
+    with pytest.raises(ValueError,match="replacement slot differs"):
+        verify(src,streams,timelines,bad)
+    bad=copy.deepcopy(manifest)
+    bad["settings"]["replacement_margin_s"]=100
+    with pytest.raises(ValueError,match="isolation margin"):
+        verify(src,streams,timelines,bad)
+
+
 def test_too_short_stream_fails_without_writing_partial_outputs(frozen_example, tmp_path):
     protocol, dirs = frozen_example
     out = tmp_path / "too_short"

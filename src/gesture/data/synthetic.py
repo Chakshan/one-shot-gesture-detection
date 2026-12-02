@@ -33,6 +33,7 @@ from gesture.data.audit import digest, json_text
 from gesture.data.recording import (Recording, VideoInfo, load_recording, recording_path,
                                     save_recording, save_video_index, video_index_path)
 from gesture.data.synthetic_metadata import CASE_MANIFEST, STREAM_ANNOTATIONS
+from gesture.data.synthetic_selection import SelectionHistory
 
 
 @dataclass(frozen=True)
@@ -199,7 +200,7 @@ def assemble(sources: Sources, parts: list[dict], video: str, asl_subject: str):
     return rec, timeline
 
 
-def build(sources: Sources, settings: ExampleSettings):
+def build(sources: Sources, settings: ExampleSettings, selection: SelectionHistory | None = None):
     rng = np.random.default_rng(settings.seed)
     instances = sources.asl_instances()
     by_person, supports = {}, {}
@@ -216,13 +217,18 @@ def build(sources: Sources, settings: ExampleSettings):
     if not pairs:
         raise ValueError("no requested validation signer pair supports the target and distractor vocabularies")
     demo_person, stream_person, common = sorted(pairs, key=lambda p: (-len(p[2]), p[0], p[1]))[0]
-    vocabulary = sorted(rng.choice(common, settings.ways, replace=False).tolist())
+    vocabulary = sorted(rng.choice(common, settings.ways, replace=False).tolist() if selection is None
+                        else selection.labels(common, settings.ways, stream_person, "target", rng))
     order = rng.permutation(vocabulary).tolist()
-    target_rows = [by_person[stream_person][c][rng.integers(len(by_person[stream_person][c]))] for c in order]
-    demo_rows = [supports[demo_person][c][rng.integers(len(supports[demo_person][c]))] for c in vocabulary]
+    def choose_recording(rows):
+        return rows[rng.integers(len(rows))] if selection is None else selection.recording(rows, rng)
+    target_rows = [choose_recording(by_person[stream_person][c]) for c in order]
+    demo_rows = [choose_recording(supports[demo_person][c]) for c in vocabulary]
     unknown_codes = sorted(set(by_person[stream_person]) - set(vocabulary))
-    unknown_rows = [by_person[stream_person][c][rng.integers(len(by_person[stream_person][c]))]
-                    for c in rng.choice(unknown_codes, settings.distractor_events, replace=False)]
+    unknown_codes = (rng.choice(unknown_codes, settings.distractor_events, replace=False).tolist()
+                     if selection is None else selection.labels(unknown_codes, settings.distractor_events,
+                                                                 stream_person, "distractor", rng))
+    unknown_rows = [choose_recording(by_person[stream_person][c]) for c in unknown_codes]
     targets = [source_part(sources, "asl", r["video"], 0, sources.get("asl", r["video"]).num_frames, "target")
                for r in target_rows]
     # Keep exactly nine frames by default between the second and third annotated targets.
@@ -265,7 +271,7 @@ def build(sources: Sources, settings: ExampleSettings):
         gap_sizes[i] = 2*margin + part["source_end"] - part["source_start"]
     spare = background - int(gap_sizes.sum())
     if spare < 0:
-        raise ValueError("stream is too short for intact signs and three-second replacement margins")
+        raise ValueError(f"stream is too short for intact signs and {settings.replacement_margin_s:g}s replacement margins")
     weights = np.ones(settings.ways+1)
     weights[2] = 0
     weights[replacement_gaps] = 23/18
@@ -323,6 +329,12 @@ def build(sources: Sources, settings: ExampleSettings):
                                 "the two conditions intentionally share source footage",
                                 "only source A00 edges at the adjacent target pair are shortened",
                                 "three-second replacement margins match the initial conv window cap, not the TCN receptive field"]}
+    if selection is not None:
+        manifest["selection_rule"] = "least-used target/distractor signs, then person-sign use; least-used recordings; seeded ties"
+        manifest["selection_code_sha256"] = digest(Path(__file__).with_name("synthetic_selection.py"))
+    if settings.replacement_margin_s != 3:
+        manifest["limitations"][-1] = (f"replacement isolation requires model input history no longer than "
+                                       f"{settings.replacement_margin_s:g}s; architecture-specific detection still needs verification")
     verify(sources, streams, timelines, manifest)
     return streams, timelines, manifest
 
@@ -403,6 +415,24 @@ def verify(sources, streams, timelines, manifest):
         raise ValueError("target annotations differ across conditions")
     if targets["control"][2][1] - targets["control"][1][2] != round(manifest["settings"]["adjacent_gap_s"] * FPS):
         raise ValueError("adjacent target gap mismatch")
+    # Check replacement isolation independently of the generator's gap allocation.
+    replacements = [p for p in manifest["streams"]["mixed"] if p["kind"] == "distractor"]
+    slots = manifest["replacement_slots"]
+    if len(slots) != distractor_events or len(replacements) != len(slots):
+        raise ValueError("replacement slot count mismatch")
+    margin = round(manifest["settings"]["replacement_margin_s"] * FPS)
+    previous_end = 0
+    for slot, part in zip(slots, replacements):
+        a, b = slot["start"], slot["end"]
+        rec = sources.get("asl", part["video"])
+        code = next(str(code) for code in rec.labels if code != "A00")
+        if (not previous_end <= a < b <= expected_length or (a, b) != (part["start"], part["end"])
+                or slot["unregistered_sign"] != code):
+            raise ValueError("replacement slot differs from its source part")
+        for target in manifest["streams"]["mixed"]:
+            if target["kind"] == "target" and max(a - target["end"], target["start"] - b) < margin:
+                raise ValueError("replacement violates configured target isolation margin")
+        previous_end = b
     outside = np.ones(expected_length, bool)
     for slot in manifest["replacement_slots"]:
         outside[slot["start"]:slot["end"]] = False
@@ -412,10 +442,10 @@ def verify(sources, streams, timelines, manifest):
         raise ValueError("presence differs outside replacement slots")
 
 
-def write_example(sources, settings, out):
+def write_example(sources, settings, out, selection=None):
     if out.exists():
         raise FileExistsError(f"{out} already exists; choose a new output directory")
-    streams, timelines, manifest = build(sources, settings)
+    streams, timelines, manifest = build(sources, settings, selection)
     from gesture.data.synthetic_preview import write_preview
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".synthetic-", dir=out.parent) as temporary:
