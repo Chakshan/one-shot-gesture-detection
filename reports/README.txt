@@ -1,5 +1,12 @@
 ASL detection results
 
+Separate classification accuracy tables and plots are also available:
+  open runs/asl_classification/reports/index.html
+  .venv/bin/python -m gesture.classification_report
+Edit reports/asl_classification.json for their presentation. Task definitions,
+eligibility, checkpoints and per-query outputs: benchmarks/asl_classification/README.txt.
+Classification scores localized sign windows; detection evaluates continuous streams.
+
 Open the current report from the repository root:
   open runs/asl_detection/reports/index.html
 

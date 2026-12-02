@@ -177,18 +177,18 @@ def latex_escape(value):
     return "".join(escapes.get(c, c) for c in value)
 
 
-def render_table(out, spec, rows, labels):
+def render_table(out, spec, rows, labels, note=NOTE):
     columns = spec["columns"]
     headers = [c["label"] for c in columns]
     values = [[cell(r, c, labels) for c in columns] for r in rows]
     name = spec["name"]
     atomic_write(out / f"{name}.csv", csv_text(headers, values))
     md = "\n".join("| " + " | ".join(row) + " |" for row in [headers, ["---"] * len(headers), *values])
-    atomic_write(out / f"{name}.md", spec["title"] + "\n\n" + md + "\n\n" + NOTE + "\n")
+    atomic_write(out / f"{name}.md", spec["title"] + "\n\n" + md + "\n\n" + note + "\n")
     tex = [r"\begin{tabular}{" + "l" * len(headers) + "}", r"\toprule"]
     tex += [" & ".join(map(latex_escape, headers)) + r" \\", r"\midrule"]
     tex += [" & ".join(map(latex_escape, row)) + r" \\" for row in values]
-    tex += [r"\bottomrule", r"\end{tabular}", "% " + NOTE]
+    tex += [r"\bottomrule", r"\end{tabular}", "% " + note]
     atomic_write(out / f"{name}.tex", "\n".join(tex) + "\n")
     table = "<table><thead><tr>" + "".join(f"<th>{html.escape(h)}</th>" for h in headers) + "</tr></thead><tbody>"
     table += "".join("<tr>" + "".join(f"<td>{html.escape(c)}</td>" for c in row) + "</tr>" for row in values)

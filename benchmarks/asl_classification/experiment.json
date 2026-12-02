@@ -1,0 +1,22 @@
+{
+  "purpose": "Held-out one-shot ASL classification, separate from continuous detection",
+  "source_splits": "benchmarks/asl_detection/source_splits",
+  "source_splits_sha256": "c82a0f970344e87de550d62af2472a019b5cf4fcb53cfeb2d7c55a2dd82d6a37",
+  "ways": [
+    5,
+    10,
+    20
+  ],
+  "episodes": 500,
+  "support_examples_per_class": 1,
+  "query_subject": "different",
+  "episode_seed": "CRC32 of test/asl/{ways}way, existing standard classification task definition",
+  "checkpoint_rule": "Use the validation-selected checkpoint already frozen for detection, or the existing validation record for mixed-negative ablations. No test selection.",
+  "windows": "Existing standard sampler: end at annotated sign end; support duration x 1.25, capped at 3 seconds, supplies the support and its matching query window length.",
+  "eligibility": "Existing standard sampler: >=70% support hand presence; >=50% recent query presence over 1 second; no augmentation or background windows.",
+  "baselines": [
+    "dtw"
+  ],
+  "aggregation": "Equal-weight mean and sample SD over training seeds, same test episodes; no confidence interval.",
+  "separate_from_detection": true
+}
