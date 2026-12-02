@@ -8,6 +8,8 @@ validation diagnostics, not an unbiased test estimate. All source reuse is prese
 the report; no independence assumptions or confidence intervals. Frozen matching rules,
 no training, no test sources. Exact sweeps can take a few minutes on CPU. Cache reuse:
 pass --scores-from <previous output> and a NEW --out to change budgets without inference.
+Use --dtw-from <previous output> when evaluating another checkpoint on the identical suite
+to reuse the verified, checkpoint-independent DTW scores. Encoder inference still runs.
 """
 
 import argparse
@@ -75,9 +77,11 @@ def suite_aggregates(method,policy,tau,streams,cases):
 
 
 def evaluate_suite(suite,out,run=RUNS_DIR/"asl_s0",protocol=REPO_ROOT/"protocols/asl_synthetic_v1",
-                   data_dirs=None,step=None,device=torch.device("cpu"),budgets=(.1,.5,1.),scores_from=None):
+                   data_dirs=None,step=None,device=torch.device("cpu"),budgets=(.1,.5,1.),scores_from=None,dtw_from=None):
     if out.exists():
         raise FileExistsError(f"{out} exists; choose a new output directory")
+    if scores_from is not None and dtw_from is not None:
+        raise ValueError("choose full cached scores or a shared DTW baseline, not both")
     dirs=data_dirs or {"asl":ASL_DIR,"ipn":IPN_DIR}
     manifest,cases=read_suite(suite,protocol,dirs)
     checkpoint=checkpoint_path(run,step)
@@ -99,6 +103,19 @@ def evaluate_suite(suite,out,run=RUNS_DIR/"asl_s0",protocol=REPO_ROOT/"protocols
     scores={"dtw":[],"encoder":[]}
     if scores_from is None:
         detectors={"dtw":DTWDetector(),"encoder":EncoderDetector(model,settings,device)}
+        if dtw_from is not None:
+            prior=json.loads((dtw_from/"config.json").read_text())
+            # DTW is independent of encoder weights; every other input and rule must match.
+            context=lambda k:{name:value for name,value in k.items() if name!="checkpoint_sha256"}
+            dtw_settings=json.loads(json.dumps(dataclasses.asdict(DTWSettings())))
+            if context(prior["cache_key"])!=context(key) or prior["dtw_settings"]!=dtw_settings:
+                raise ValueError("shared DTW scores differ in suite, settings, scoring code or device")
+            path=dtw_from/"scores_dtw.npz"
+            if digest(path)!=prior["score_sha256"]["dtw"]:
+                raise ValueError("shared DTW score archive differs from its recorded hash")
+            scores["dtw"]=load_scores(path)
+            del detectors["dtw"]
+            print(f"Reusing verified DTW scores: {dtw_from}",flush=True)
         for method,detector in detectors.items():
             for case_id,case in cases.items():
                 print(f"Scoring {method}: {case_id}",flush=True)
@@ -127,13 +144,15 @@ def evaluate_suite(suite,out,run=RUNS_DIR/"asl_s0",protocol=REPO_ROOT/"protocols
             "threshold_rule":"one threshold per method across all cases, vocabulary sizes and conditions; exact nearest-score boundaries",
             "budget_rule":"maximize pooled recall within pooled FP/total-minute budget; ties fewer FP then lower threshold",
             "near_join_window_s":.5,"scores_from":str(scores_from)if scores_from else None,
+            "dtw_from":str(dtw_from)if dtw_from else None,
+            "execution":{"torch_version":str(torch.__version__),"torch_num_threads":torch.get_num_threads()},
             "limitations":["validation thresholds are fitted on the suite being described; this is not held-out performance",
                            "paired conditions share target performances and most background; cross-case reuse is measured",
                            "no confidence intervals or independent-exposure assumptions",
                            "0.5s grace can count a previous gesture while the next is underway; those hits remain flagged",
                            "near-join flags overlap activity labels and do not establish the cause of errors",
                            "methods retain existing different window rules: DTW demo duration, encoder saved headroom",
-                           "three signer pairs and one vocabulary/arrangement per pair and vocabulary size"]}
+                           f"{len(cases)} cases with fixed vocabularies/arrangements; participant and source coverage are constrained by the validation pool"]}
     sweeps,points,summary={},{},{}
     per_case,aggregates,events,misses,exposure=[],[],[],[],[]
     for method,streams in scores.items():
@@ -205,7 +224,7 @@ def evaluate_suite(suite,out,run=RUNS_DIR/"asl_s0",protocol=REPO_ROOT/"protocols
 
 def write_report(out,config,manifest,summary,events,per_case):
     lines=["Synthetic ASL validation suite: detection diagnostics","",config["purpose"],
-           f"Checkpoint: {config['checkpoint']}","One threshold per method across all six cases and both conditions.",
+           f"Checkpoint: {config['checkpoint']}",f"One threshold per method across all {len(manifest['cases'])} cases and both conditions.",
            "Frozen rules: 15Hz scoring, 70% demo presence, 50% recent hand presence, 3-step persistence, 0.5s grace.",
            "The 0.2s persistence setting spans 0.133s from first positive to third positive. No score calibration.",""]
     for method,policies in summary.items():
@@ -266,8 +285,9 @@ def plot_comparison(out,rows,cases):
             ax.grid(axis="y",alpha=.2)
     axes[0].set(ylabel="Target recall",ylim=(0,1.05))
     axes[1].set(ylabel="False positives / evaluated minute",xticks=np.arange(len(keys)),xticklabels=keys)
+    axes[1].tick_params(axis="x",labelrotation=60,labelsize=8)
     axes[0].legend(ncol=2)
-    fig.suptitle("Six paired validation cases · one fitted threshold per method across the suite\n"
+    fig.suptitle(f"{len(cases)} paired validation cases · one fitted threshold per method across the suite\n"
                  "Threshold selection uses these same cases. Source reuse prevents treating all generated footage as independent.")
     fig.savefig(out/"comparison.png",dpi=140)
     plt.close(fig)
@@ -284,10 +304,11 @@ def main():
     parser.add_argument("--device",choices=("cpu","mps"),default="cpu")
     parser.add_argument("--fp-budgets",type=float,nargs="+",default=[.1,.5,1.])
     parser.add_argument("--scores-from",type=Path)
+    parser.add_argument("--dtw-from",type=Path,help="reuse a verified checkpoint-independent DTW baseline")
     args=parser.parse_args()
     dirs={d:args.data_dir/d for d in ("asl","ipn")}if args.data_dir else None
     try:
-        evaluate_suite(args.suite,args.out,RUNS_DIR/args.run,args.protocol,dirs,args.step,torch.device(args.device),tuple(args.fp_budgets),args.scores_from)
+        evaluate_suite(args.suite,args.out,RUNS_DIR/args.run,args.protocol,dirs,args.step,torch.device(args.device),tuple(args.fp_budgets),args.scores_from,args.dtw_from)
     except (OSError,ValueError,KeyError)as exc:
         parser.exit(1,f"suite evaluation failed: {exc}\n")
     print(f"Saved {args.out}/index.html")

@@ -248,7 +248,26 @@ def test_suite_evaluation_uses_one_threshold_and_cache_without_new_inference(sui
             assert len({r["threshold"]for r in rows if r["method"]==method and r["policy"]==policy})==1
     monkeypatch.setattr(mod,"score_pair",lambda *a,**k:pytest.fail("cache reran inference"))
     assert evaluate_suite(suite,tmp_path/"cached",run,protocol,dirs,step=0,budgets=(0.,),scores_from=first)==result
+    # A different checkpoint can reuse DTW, while encoder scoring must still execute.
+    other=tmp_path/"other_run";other.mkdir()
+    with torch.no_grad():
+        next(model.parameters()).add_(.1)
+    torch.save({"model":model.state_dict(),"model_type":"ConvSettings","settings":dataclasses.asdict(settings),"step":0},other/"step_00000.pt")
+    def only_encoder(detector,*args):
+        assert isinstance(detector,mod.EncoderDetector),"shared DTW baseline reran inference"
+        return score_fixture(detector,*args)
+    monkeypatch.setattr(mod,"score_pair",only_encoder)
+    assert evaluate_suite(suite,tmp_path/"shared",other,protocol,dirs,step=0,budgets=(0.,),dtw_from=first)==result
+    config_path=first/"config.json"
+    original=config_path.read_text()
+    bad=json.loads(original);bad["cache_key"]["suite_sha256"]="different suite"
+    config_path.write_text(json.dumps(bad))
+    with pytest.raises(ValueError,match="shared DTW scores differ"):
+        evaluate_suite(suite,tmp_path/"bad_context",other,protocol,dirs,step=0,dtw_from=first)
+    config_path.write_text(original)
     (first/"scores_dtw.npz").write_bytes(b"corrupt")
+    with pytest.raises(ValueError,match="shared DTW score archive"):
+        evaluate_suite(suite,tmp_path/"bad_dtw",other,protocol,dirs,step=0,dtw_from=first)
     with pytest.raises(ValueError,match="score file differs"):
         evaluate_suite(suite,tmp_path/"bad",run,protocol,dirs,step=0,budgets=(0.,),scores_from=first)
     assert not (tmp_path/"bad").exists()

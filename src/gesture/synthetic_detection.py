@@ -147,15 +147,95 @@ def evaluate_pooled(streams,tau):
 
 
 def threshold_sweep(streams,progress=None):
+    """Sweep every strict score boundary, using exact trigger intervals when signs occur once.
+
+    Synthetic cases register each sign once. For these cases a trigger at step i exists
+    exactly when the threshold is above the largest score in its persistence window and
+    at or below the preceding same-class score. Count those intervals rather than rerunning
+    the entire stream at every threshold. Repeated instances retain the reference matcher.
+    """
     values = np.concatenate([s.distances[s.recent_presence >= s.settings.min_recent_presence].min(-1)
                              for s in streams])
     values = np.unique(values[np.isfinite(values)]).astype(np.float64)
     thresholds = np.unique(np.r_[0., values, np.nextafter(values, np.inf)])
+    if all(len(np.unique(s.instances[:,0]))==len(s.instances) and s.settings.persistence_steps>=1 for s in streams):
+        return _interval_threshold_sweep(streams,thresholds,progress)
     rows=[]
     for i,t in enumerate(thresholds):
         rows.append({"threshold":float(t),**metrics(evaluate_pooled(streams,float(t)))})
         if progress and ((i+1)%2000==0 or i+1==len(thresholds)):
             progress(f"threshold sweep {i+1}/{len(thresholds)}")
+    return rows
+
+
+def _interval_threshold_sweep(streams, thresholds, progress):
+    """Exact single-instance sweep, including earliest-hit timing and nonmonotone triggers."""
+    initial = evaluate_pooled(streams, float(thresholds[0]))  # Validate shared scoring rules.
+    total_instances = sum(len(s.instances) for s in streams)
+    deltas = np.zeros(len(thresholds)+1, dtype=np.int64)
+    # One row per target. Inf means no correct trigger at that threshold.
+    timings = np.full((total_instances,len(thresholds)),np.inf)
+    target_index = 0
+    for s in streams:
+        n,p = len(s.ends),s.settings.persistence_steps
+        closest = s.distances.argmin(axis=1)
+        nearest = s.distances[np.arange(n),closest].astype(np.float64)
+        nearest = np.where(s.recent_presence>=s.settings.min_recent_presence,nearest,np.inf)
+        if n<p:
+            target_index += len(s.instances)
+            continue
+        ends = np.arange(p-1,n)
+        lower = np.lib.stride_tricks.sliding_window_view(nearest,p).max(axis=1)
+        classes = np.lib.stride_tricks.sliding_window_view(closest,p)
+        same_class = (classes==closest[ends,None]).all(axis=1)
+        previous = ends-p
+        upper = np.full(len(ends),np.inf)
+        has_previous = previous>=0
+        indices = np.flatnonzero(has_previous)
+        same_previous = indices[closest[previous[indices]]==closest[ends[indices]]]
+        upper[same_previous] = nearest[previous[same_previous]]
+        valid = same_class & np.isfinite(lower) & (lower<upper)
+        frames,gestures = s.ends[ends[valid]]-1,closest[ends[valid]]
+        starts = np.searchsorted(thresholds,lower[valid],side="right")
+        stops = np.searchsorted(thresholds,upper[valid],side="right")
+        np.add.at(deltas,starts,1)
+        np.add.at(deltas,stops,-1)
+        for gesture,a,b in s.instances:
+            matching = (gestures==gesture) & (frames>=a) & (frames<b+s.settings.grace_frames)
+            row = timings[target_index]
+            for frame,start,stop in zip(frames[matching],starts[matching],stops[matching]):
+                # The first chronological trigger claims the only instance of this sign.
+                np.minimum(row[start:stop],(int(frame)-(int(b)-1))/FPS,out=row[start:stop])
+            target_index += 1
+    tp = np.isfinite(timings).sum(axis=0)
+    fp = np.cumsum(deltas[:-1])-tp
+    if (fp<0).any():
+        raise AssertionError("interval sweep counted more hits than triggers")
+    medians = np.full(len(thresholds),np.nan)
+    # Bound the median's temporary memory while retaining exact pooled event timing.
+    for start in range(0,len(thresholds),2048):
+        stop = min(start+2048,len(thresholds))
+        has_hits = tp[start:stop]>0
+        if has_hits.any():
+            block = timings[:,start:stop][:,has_hits].copy()
+            block[~np.isfinite(block)] = np.nan
+            medians[start:stop][has_hits] = np.nanmedian(block,axis=0)
+    rows = []
+    for i,tau in enumerate(thresholds):
+        hits,false = int(tp[i]),int(fp[i])
+        misses = total_instances-hits
+        rows.append({"threshold":float(tau),"true_positives":hits,"false_positives":false,
+                     "misses":misses,"precision":hits/max(hits+false,1),
+                     "recall":hits/max(total_instances,1),"f1":2*hits/max(2*hits+false+misses,1),
+                     "false_positives_per_minute":false/initial.minutes,"minutes":initial.minutes,
+                     "timing_median_s":float(medians[i]) if hits else None})
+    # Keep the shared evaluator authoritative at every selected operating point.
+    for tau in set(select_operating_points(rows,(.1,.5,1.)).values()):
+        row = next(r for r in rows if r["threshold"]==tau)
+        if {k:v for k,v in row.items() if k!="threshold"} != metrics(evaluate_pooled(streams,tau)):
+            raise AssertionError("interval sweep disagrees with the shared evaluator")
+    if progress:
+        progress(f"exact interval sweep {len(thresholds)}/{len(thresholds)}")
     return rows
 
 

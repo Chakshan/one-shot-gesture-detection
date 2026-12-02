@@ -16,7 +16,7 @@ from gesture.encoder.models import build_model
 from gesture.encoder.models.conv import ConvSettings
 from gesture.encoder.settings import EncoderSettings
 from gesture.evaluation import EvalSettings, ScoredStream, evaluate
-from gesture.synthetic_detection import (evaluate_example, event_details, load_example, load_scores, save_scores,
+from gesture.synthetic_detection import (evaluate_example, evaluate_pooled, event_details, load_example, load_scores, metrics, save_scores,
                                          score_pair, select_operating_points, threshold_sweep)
 
 
@@ -77,6 +77,28 @@ def test_exact_sweep_handles_strict_boundary_reject_all_and_nonmonotone_counts()
     points=select_operating_points(sweep,(0.,1.))
     assert points["budget_0"]==0
     assert points["max_f1"]==above["threshold"]
+
+
+@pytest.mark.parametrize("persistence",[1,2,3,5])
+@pytest.mark.parametrize("seed",[0,1,2])
+def test_interval_sweep_matches_reference_at_every_boundary(persistence,seed):
+    rng=np.random.default_rng(seed)
+    streams=[]
+    for n in (3,60):
+        settings=EvalSettings(gestures=("a","b","c"),persistence_s=persistence*2/30)
+        distances=rng.choice([0.,.1,.2,.5,1.,np.inf],size=(n,3))
+        presence=(rng.random(n)>.2).astype(float)
+        streams.append(ScoredStream(str(n),"d",settings.gestures,np.arange(2,2*n+1,2),distances,
+                                    np.array([[0,2,20],[1,25,45],[2,50,90]]),presence,2*n,settings))
+    for row in threshold_sweep(streams):
+        assert {k:v for k,v in row.items() if k!="threshold"}==metrics(evaluate_pooled(streams,row["threshold"]))
+
+
+def test_sweep_retains_repeated_instance_matching():
+    stream,_,_=crafted_stream()
+    stream=dataclasses.replace(stream,instances=np.array([[0,20,30],[0,35,55],[1,55,70]]))
+    for row in threshold_sweep([stream]):
+        assert {k:v for k,v in row.items() if k!="threshold"}==metrics(evaluate_pooled([stream],row["threshold"]))
 
 
 @pytest.mark.parametrize("budget",[-1,float("inf"),float("nan")])
