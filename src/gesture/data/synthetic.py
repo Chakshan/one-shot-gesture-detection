@@ -1,4 +1,4 @@
-"""Paired, validation-only synthetic ASL detection examples (no model inference).
+"""Paired synthetic ASL detection examples from a reserved evaluation split (no inference).
 
     .venv/bin/python -m gesture.data.synthetic --out runs/asl_detection/validation/example
 
@@ -11,7 +11,8 @@ pair has a 0.3s annotation-to-annotation gap, made by cutting ONLY A00 clip edge
 Select --ways 10 for a 120-second case with four distractors, and optionally choose both
 --demo-subject and --stream-subject. The default remains five signs and 60 seconds.
 
-This is a pipeline example, not a performance estimate. It uses no training/test footage,
+The standalone command uses validation. The suite generator can explicitly select test sources.
+Examples use only their chosen split,
 no interpolation, no invented missing frames, no tracking-quality filter on stream signs,
 and no source-frame reuse within either stream. Source files remain unchanged. The two
 conditions intentionally share footage. Inputs must have the same image size: a Recording
@@ -70,7 +71,11 @@ class ExampleSettings:
 class Sources:
     """Frozen membership and hashes, with a cache of verified raw Recordings."""
 
-    def __init__(self, protocol: Path, data_dirs: dict[str, Path]):
+    def __init__(self, protocol: Path, data_dirs: dict[str, Path], split="val"):
+        if split not in ("val", "test"):
+            raise ValueError("evaluation sources require val or test split")
+        self.split = split
+        self.split_label = "validation" if split == "val" else "test"
         self.protocol, self.data_dirs, self.cache = protocol, data_dirs, {}
         self.manifest = json.loads((protocol / "splits.json").read_text())
         m = self.manifest
@@ -94,25 +99,25 @@ class Sources:
         key = dataset, video
         if key not in self.cache:
             row = self.rows[key]
-            if video not in self.manifest[dataset]["recordings"]["val"] or row["protocol_split"] != "val":
-                raise ValueError(f"{dataset}/{video}: source is not assigned to validation")
+            if video not in self.manifest[dataset]["recordings"][self.split] or row["protocol_split"] != self.split:
+                raise ValueError(f"{dataset}/{video}: source is not assigned to {self.split_label}")
             if digest(recording_path(video, "raw", self.data_dirs[dataset])) != row["sha256"]:
                 raise ValueError(f"{dataset}/{video}: source hash differs from frozen audit")
             rec = load_recording(video, "raw", self.data_dirs[dataset])
             if rec.subject != row["subject"] or rec.num_frames != int(row["num_frames"]):
                 raise ValueError(f"{dataset}/{video}: source metadata differs from frozen audit")
-            if rec.subject not in self.manifest[dataset]["subjects"]["val"]:
-                raise ValueError(f"{dataset}/{video}: subject is not assigned to validation")
+            if rec.subject not in self.manifest[dataset]["subjects"][self.split]:
+                raise ValueError(f"{dataset}/{video}: subject is not assigned to {self.split_label}")
             self.cache[key] = rec
         return self.cache[key]
 
     def asl_instances(self):
         instances = []
-        for video in self.manifest["asl"]["recordings"]["val"]:
+        for video in self.manifest["asl"]["recordings"][self.split]:
             rec = self.get("asl", video)
             signs = [(str(c), int(a), int(b)) for c, (a, b) in zip(rec.labels, rec.bounds) if c != "A00"]
-            if len(signs) != 1 or signs[0][0] not in self.manifest["asl"]["gestures"]["val"]:
-                raise ValueError(f"{video}: expected one validation-pool sign")
+            if len(signs) != 1 or signs[0][0] not in self.manifest["asl"]["gestures"][self.split]:
+                raise ValueError(f"{video}: expected one {self.split_label}-pool sign")
             code, start, end = signs[0]
             instances.append({"video": video, "subject": rec.subject, "label": code,
                               "start": start, "end": end,
@@ -137,7 +142,7 @@ class NogAllocator:
     def __init__(self, sources: Sources, rng, min_presence: float):
         self.sources, self.rng, self.min_presence = sources, rng, min_presence
         self.free = [(v, a, b) for v, ranges in sorted(sources.manifest["ipn"]["nog_segments"].items())
-                     if v in sources.manifest["ipn"]["recordings"]["val"] for a, b in ranges]
+                     if v in sources.manifest["ipn"]["recordings"][sources.split] for a, b in ranges]
 
     def take(self, frames: int) -> list[dict]:
         out = []
@@ -162,7 +167,7 @@ class NogAllocator:
                 if selected is not None:
                     break
             if selected is None:
-                raise ValueError(f"insufficient disjoint validation NOG with {self.min_presence:.0%} hand presence")
+                raise ValueError(f"insufficient disjoint {self.sources.split_label} NOG with {self.min_presence:.0%} hand presence")
             i, video, a, b, start, end = selected
             self.free.pop(i)
             self.free.extend((video, x, y) for x, y in ((a, start), (end, b)) if x < y)
@@ -215,7 +220,7 @@ def build(sources: Sources, settings: ExampleSettings, selection: SelectionHisto
     if settings.demo_subject:
         pairs = [p for p in pairs if p[:2] == (settings.demo_subject, settings.stream_subject)]
     if not pairs:
-        raise ValueError("no requested validation signer pair supports the target and distractor vocabularies")
+        raise ValueError(f"no requested {sources.split_label} signer pair supports the target and distractor vocabularies")
     demo_person, stream_person, common = sorted(pairs, key=lambda p: (-len(p[2]), p[0], p[1]))[0]
     vocabulary = sorted(rng.choice(common, settings.ways, replace=False).tolist() if selection is None
                         else selection.labels(common, settings.ways, stream_person, "target", rng))
@@ -311,7 +316,7 @@ def build(sources: Sources, settings: ExampleSettings, selection: SelectionHisto
     source_fingerprints = {str(name): digest(sources.protocol / name)
                            for name in ("splits.json", "recordings.csv")}
     manifest = {"schema_version": 1, "purpose": "validation pipeline example; not a performance estimate",
-                "settings": asdict(settings), "fps": FPS, "split": "val", "vocabulary": vocabulary,
+                "settings": asdict(settings), "fps": FPS, "split": sources.split, "vocabulary": vocabulary,
                 "demo_subject": demo_person, "stream_asl_subject": stream_person,
                 "stream_subject_note": "Recording.subject is synthetic; NOG contributors are listed per part",
                 "protocol_sha256": source_fingerprints, "code_sha256": digest(Path(__file__)),
@@ -332,6 +337,8 @@ def build(sources: Sources, settings: ExampleSettings, selection: SelectionHisto
     if selection is not None:
         manifest["selection_rule"] = "least-used target/distractor signs, then person-sign use; least-used recordings; seeded ties"
         manifest["selection_code_sha256"] = digest(Path(__file__).with_name("synthetic_selection.py"))
+    if sources.split == "test":
+        manifest["purpose"] = "held-out test case; apply validation-selected thresholds without fitting"
     if settings.replacement_margin_s != 3:
         manifest["limitations"][-1] = (f"replacement isolation requires model input history no longer than "
                                        f"{settings.replacement_margin_s:g}s; architecture-specific detection still needs verification")
@@ -452,11 +459,11 @@ def write_example(sources, settings, out, selection=None):
         stage = Path(temporary)
         for rec in streams.values():
             save_recording(rec, "raw", stage)
-        save_video_index([VideoInfo(r.video, r.subject, "val", r.num_frames) for r in streams.values()], stage)
+        save_video_index([VideoInfo(r.video, r.subject, sources.split, r.num_frames) for r in streams.values()], stage)
         demo_recs = [sources.get("asl", row["video"]) for row in manifest["demonstrations"]]
         for rec in demo_recs:
             save_recording(rec, "raw", stage / "demos")
-        save_video_index([VideoInfo(r.video, r.subject, "val", r.num_frames) for r in demo_recs], stage / "demos")
+        save_video_index([VideoInfo(r.video, r.subject, sources.split, r.num_frames) for r in demo_recs], stage / "demos")
         for condition, rec in streams.items():
             restored = load_recording(rec.video, "raw", stage)
             if not np.array_equal(rec.landmarks, restored.landmarks, equal_nan=True) or not np.array_equal(rec.present, restored.present):
@@ -470,7 +477,7 @@ def write_example(sources, settings, out, selection=None):
             writer.writeheader()
             writer.writerows(rows)
         write_preview(stage / "preview.html", streams, timelines, manifest, demo_recs)
-        report = ["Paired synthetic ASL validation example", "", f"Duration per stream: {settings.seconds}s",
+        report = [f"Paired synthetic ASL {sources.split_label} example", "", f"Duration per stream: {settings.seconds}s",
                   f"Demonstration signer: {manifest['demo_subject']}", f"ASL stream signer: {manifest['stream_asl_subject']}",
                   f"Registered signs: {', '.join(manifest['vocabulary'])}",
                   f"Adjacent target gap: {settings.adjacent_gap_s}s (labeled end to next labeled start)",

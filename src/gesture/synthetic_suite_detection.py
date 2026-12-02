@@ -36,7 +36,7 @@ from gesture.synthetic_detection import (event_details,evaluate_pooled,exposure_
                                          metrics,save_scores,score_pair,scoring_code,select_operating_points,threshold_sweep)
 
 
-def read_suite(suite,protocol,data_dirs):
+def read_suite(suite,protocol,data_dirs,split="val"):
     m=json.loads((suite/"suite.json").read_text())
     if m["schema_version"]!=1 or m["conditions"]!=["control","mixed"]:
         raise ValueError("unsupported suite schema or conditions")
@@ -56,8 +56,8 @@ def read_suite(suite,protocol,data_dirs):
         manifest_sha256 = spec["case_manifest_sha256"]
         if digest(manifest_path)!=manifest_sha256:
             raise ValueError(f"{case_id}: example differs from frozen suite")
-        example,recs,timeline,demos=load_example(path,protocol,data_dirs)
-        if (example["split"]!="val" or len(demos)!=spec["ways"] or example["vocabulary"]!=spec["vocabulary"]
+        example,recs,timeline,demos=load_example(path,protocol,data_dirs,split=split)
+        if (example["split"]!=split or len(demos)!=spec["ways"] or example["vocabulary"]!=spec["vocabulary"]
                 or example["demo_subject"]!=spec["demo_subject"] or example["stream_asl_subject"]!=spec["stream_subject"]
                 or example["settings"]["seconds"]!=spec["seconds_per_condition"]):
             raise ValueError(f"{case_id}: case specification disagrees with its example")

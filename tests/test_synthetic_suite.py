@@ -2,6 +2,7 @@
 
 import dataclasses
 import json
+import itertools
 from collections import Counter
 
 import numpy as np
@@ -75,6 +76,21 @@ def test_expanded_pairs_balance_people_and_respect_ten_way_limits():
     assert {p["stream_subject"] for p in ten}=={"b","c","d"}
     with pytest.raises(ValueError,match="found 12"):
         balanced_pairs(instances,10,count=13)
+
+
+def test_regular_pair_solver_matches_exhaustive_objective_and_scales_to_test_pool():
+    instances=[{"subject":p,"label":str(i),"support_eligible":True} for p in "abcd" for i in range(16)]
+    eligible=eligible_pairs(instances,10)
+    def rank(group):
+        streams=Counter(p['stream_subject'] for p in group);demos=Counter(p['demo_subject'] for p in group)
+        return tuple(sorted(streams[p] for p in 'abcd')),tuple(sorted(demos[p] for p in 'abcd')),sum(p['common_signs'] for p in group)
+    expected=list(max(itertools.combinations(eligible,4),key=rank))
+    assert balanced_pairs(instances,10,count=4)==expected
+    instances=[{"subject":p,"label":str(i),"support_eligible":True} for p in "abcdef" for i in range(16)]
+    pairs=balanced_pairs(instances,10)
+    assert len(pairs)==12 and pairs==balanced_pairs(instances[::-1],10)
+    for role in ('demo_subject','stream_subject'):
+        assert sorted(Counter(p[role] for p in pairs).values())==[2]*6
 
 
 def test_coverage_selection_prefers_less_used_signs_and_recordings():

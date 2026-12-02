@@ -6,11 +6,14 @@ Current specifications (committed metadata)
   validation/: the current 24-case synthetic validation suite: case manifests, stream annotations,
     coverage/reuse report and construction verification. This is development validation data.
   archive/validation_pilot/: metadata for the original six-case validation pilot.
-  test/: will be added when a test suite has been generated and frozen; no test suite exists yet.
+  test/: the held-out 24-case test suite; reserved test sources and fixed validation thresholds.
+  experiment.json: architectures, background weights, seeds and selection rules declared before test scoring.
 
 Generated data and results (git-ignored)
   runs/asl_detection/validation/streams/: current landmark streams, demonstrations and animated previews.
   runs/asl_detection/validation/evaluations/conv_seed0/: seven-model comparison, thresholds, scores and reports.
+  runs/asl_detection/training/dual_shape_seed0/: four NOG-only training jobs, using an immutable source snapshot.
+  runs/asl_detection/test/streams/: held-out streams, demonstrations and previews.
   runs/asl_detection/archive/validation_pilot/: original generated examples, six-case suite and diagnostics.
   runs/asl_detection/archive/evaluation_cpu_attempt/: incomplete CPU attempt superseded by the completed GPU run.
   Model training runs and checkpoints keep their existing locations; evaluation plans record their exact hashes.

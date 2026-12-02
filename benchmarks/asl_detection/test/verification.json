@@ -1,0 +1,21 @@
+{
+  "distinct_target_recordings": 180,
+  "generated_files_identical_on_reproduction": 376,
+  "grace_seconds_checked": 0.5,
+  "model_scores_used_for_generation": false,
+  "paired_streams": 48,
+  "source_splits_disjoint": true,
+  "target_contexts_identical": 180,
+  "target_history_seconds_checked": 5,
+  "test_cases_verified": 24,
+  "test_suite_sha256": "27e6474c99b2ea497ae22283cc2edad7804ae848ea0bdea896ea78d916718aa2",
+  "visual_review": {
+    "cases": [
+      "case_03_5way",
+      "case_08_5way",
+      "case_04_10way"
+    ],
+    "method": "paired landmark snapshots",
+    "notes": "Original missing-hand frames remain visible, including in target intervals; no cases were filtered."
+  }
+}

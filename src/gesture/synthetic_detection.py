@@ -45,15 +45,15 @@ from gesture.evaluation import EvalSettings, ScoredStream, Result, evaluate, mat
 CONDITIONS = ("control", "mixed")
 
 
-def load_example(path: Path, protocol: Path, data_dirs: dict[str, Path]):
+def load_example(path: Path, protocol: Path, data_dirs: dict[str, Path], split="val"):
     manifest_path, annotations_path = case_metadata_paths(path)
     manifest = json.loads(manifest_path.read_text())
-    if manifest["schema_version"] != 1 or manifest["split"] != "val" or manifest["fps"] != FPS:
-        raise ValueError("expected a version-1 validation-only example at 30 fps")
+    if manifest["schema_version"] != 1 or manifest["split"] != split or manifest["fps"] != FPS:
+        raise ValueError(f"expected a {split} example at 30 fps")
     for name, expected in manifest["protocol_sha256"].items():
         if digest(protocol / name) != expected:
             raise ValueError("frozen protocol differs from the example")
-    sources = Sources(protocol, data_dirs)
+    sources = Sources(protocol, data_dirs, split=split)
     recordings = {}
     for condition in CONDITIONS:
         if digest(recording_path(condition, "raw", path)) != manifest["output_sha256"][condition]:

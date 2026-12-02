@@ -1,13 +1,14 @@
-"""Freeze paired synthetic validation cases with explicit coverage and source reuse.
+"""Freeze paired synthetic ASL evaluation cases with explicit coverage and source reuse.
 
     .venv/bin/python -m gesture.data.synthetic_suite --layout expanded --out runs/asl_detection/validation/streams
     .venv/bin/python -m gesture.data.synthetic_suite --layout pilot --out runs/asl_detection/archive/validation_pilot/reproduced
+    .venv/bin/python -m gesture.data.synthetic_suite --split test --layout expanded --seed 1000 --out runs/asl_detection/test/streams
 
 Each case has a control/mixed pair and its own original cross-person demonstrations.
 5-way: 60s, five unique target events, two unregistered signs. 10-way: 120s, ten target
 events, four unregistered signs. Source-frame reuse is forbidden within each stream and
 explicitly measured across cases. Selection uses source eligibility, never model scores.
-No training/test sources, inference, interpolation, or tracking-quality filtering of
+Only the explicitly selected evaluation split is used. No inference, interpolation, or tracking-quality filtering of
 ASL stream performances. The expanded layout has twelve cases per vocabulary size,
 balanced eligible signer pairs, coverage-based ASL selection and five-second replacement
 buffers. Generated outputs are immutable; use a new directory to repeat.
@@ -20,6 +21,8 @@ import itertools
 import json
 import tempfile
 from collections import Counter,defaultdict
+from functools import lru_cache
+from math import comb
 from pathlib import Path
 
 from gesture.config import ASL_DIR,ASL_SOURCE_SPLITS,FPS,IPN_DIR
@@ -66,6 +69,30 @@ def balanced_pairs(instances,ways,count=12):
     if not isinstance(count,int) or count<1 or len(eligible)<count:
         raise ValueError(f"need {count} eligible {ways}-way signer pairs; found {len(eligible)}")
     people=sorted({r["subject"] for r in instances})
+    if count%len(people)==0:
+        degree=count//len(people)
+        # Exact balanced bipartite selection without enumerating 30-choose-12 test pairings.
+        outgoing=[[i for i,pair in enumerate(eligible) if pair["demo_subject"]==person] for person in people]
+        person_index={person:i for i,person in enumerate(people)}
+        @lru_cache(None)
+        def solve(row,counts):
+            if row==len(people):
+                return (0,()) if all(n==degree for n in counts) else None
+            best=None
+            for indices in itertools.combinations(outgoing[row],degree):
+                updated=list(counts)
+                for i in indices:updated[person_index[eligible[i]["stream_subject"]]]+=1
+                if max(updated)>degree:continue
+                rest=solve(row+1,tuple(updated))
+                if rest is None:continue
+                candidate=(sum(eligible[i]["common_signs"] for i in indices)+rest[0],indices+rest[1])
+                if best is None or candidate[0]>best[0] or (candidate[0]==best[0] and candidate[1]<best[1]):
+                    best=candidate
+            return best
+        result=solve(0,(0,)*len(people))
+        if result is not None:return [eligible[i] for i in result[1]]
+    if comb(len(eligible),count)>1_000_000:
+        raise ValueError("pair inventory has no perfectly balanced selection; choose a smaller case count")
     def rank(group):
         demos=Counter(p["demo_subject"] for p in group)
         streams=Counter(p["stream_subject"] for p in group)
@@ -175,10 +202,10 @@ def source_usage(cases,sources):
     return rows,summary
 
 
-def generate_suite(out,protocol=ASL_SOURCE_SPLITS,data_dirs=None,seed=0,pair_count=3,layout="pilot"):
+def generate_suite(out,protocol=ASL_SOURCE_SPLITS,data_dirs=None,seed=0,pair_count=3,layout="pilot",split="val"):
     if out.exists():
         raise FileExistsError(f"{out} exists; choose a new output directory")
-    sources=Sources(protocol,data_dirs or {"asl":ASL_DIR,"ipn":IPN_DIR})
+    sources=Sources(protocol,data_dirs or {"asl":ASL_DIR,"ipn":IPN_DIR},split=split)
     if layout not in ("pilot","expanded"):
         raise ValueError("layout must be pilot or expanded")
     instances=sources.asl_instances()
@@ -225,22 +252,27 @@ def generate_suite(out,protocol=ASL_SOURCE_SPLITS,data_dirs=None,seed=0,pair_cou
                            "replacement_margin_s":margin,
                            "background_crop_min_presence":.5,"stream_tracking_filter":"none",
                            "background_reuse":"forbidden within a stream; measured across cases"}}
+        if split=="test":
+            manifest["split"]="test"
+            manifest["purpose"]="held-out test suite; apply validation-selected thresholds without fitting"
         (stage/"suite.json").write_text(json_text(manifest))
         with (stage/"source_usage.csv").open("w",newline="")as f:
             writer=csv.DictWriter(f,rows[0].keys(),lineterminator="\n")
             writer.writeheader();writer.writerows(rows)
-        write_suite_report(stage,manifest)
+        write_suite_report(stage,manifest,split=split)
         if out.exists():
             raise FileExistsError(out)
         stage.rename(out)
     return manifest
 
 
-def write_suite_report(out,m):
+def write_suite_report(out,m,split="val"):
+    split_label="validation" if split=="val" else "test"
     total=sum(c["seconds_per_condition"]for c in m["cases"].values())/60
-    lines=["Synthetic ASL validation suite","",f"Cases: {len(m['cases'])}; generated streams: {2*len(m['cases'])}",
+    lines=[f"Synthetic ASL {split_label} suite","",f"Cases: {len(m['cases'])}; generated streams: {2*len(m['cases'])}",
            f"Duration: {total:.1f} minutes per condition; {2*total:.1f} evaluated minutes including paired sharing.",
-           "No training/test sources. All assigned stream performances retain original tracking gaps.",
+           ("No training/test sources." if split=="val" else "Reserved test sources only; no training/validation sources.")+
+           " All assigned stream performances retain original tracking gaps.",
            "One 0.3s adjacent-target gap per case; other targets are sparse. No model scores used for selection.",""]
     if "replacement_margin_s" in m["rules"]:
         lines.insert(-1,f"Replacement buffers: {m['rules']['replacement_margin_s']:g}s before/after each distractor, measured to target clip edges.")
@@ -259,7 +291,7 @@ def write_suite_report(out,m):
                       f"{c['unique_recordings_by_role']['target']} distinct target recordings.",
                       f"    Stream cases: {c['stream_cases_by_person']}",f"    Demo cases: {c['demo_cases_by_person']}",
                       f"    Target performances below the demo-presence threshold (retained): {c['target_events_below_demo_presence_rule']}"]
-        lines.append(f"  Validation signs not used as targets: {coverage['all']['available_signs_not_used_as_targets']}")
+        lines.append(f"  {split_label.capitalize()} signs not used as targets: {coverage['all']['available_signs_not_used_as_targets']}")
     lines += ["","Unique source usage (includes saved demonstrations; paired footage collapsed)"]
     for dataset in ("asl","ipn"):
         u=m["source_usage"][dataset]
@@ -270,7 +302,7 @@ def write_suite_report(out,m):
               "Generated minutes and repeated performances are not independent samples. No confidence intervals are claimed.",
               "", "Files: suite.json (frozen case identities/hashes), source_usage.csv (exact reuse counts),",
               "cases/<case>/case_manifest.json, stream_annotations.csv, processed/, demos/ and preview.html.",
-              "Evaluation comes next; generation does not select any model or threshold."]
+              "Generation does not select any model or threshold."]
     (out/"report.txt").write_text("\n".join(lines)+"\n")
     body="".join(f"<tr><td>{html.escape(case_id)}</td><td>{html.escape(c['demo_subject'])} → {html.escape(c['stream_subject'])}</td>"
                  f"<td>{c['ways']}</td><td>{c['seconds_per_condition']:g}s</td><td><a href='{c['path']}/preview.html'>Preview</a> · "
@@ -286,10 +318,10 @@ def write_suite_report(out,m):
                        f"ten-way streams cover {len(coverage['10way']['stream_cases_by_person'])} people.</p>"
                        "<p>Control and mixed streams share target performances and most background. "
                        "Source footage is also reused across cases; generated minutes are not independent exposure.</p>")
-    (out/"index.html").write_text("<!doctype html><html lang='en'><meta charset='utf-8'><title>ASL validation suite</title>"
+    (out/"index.html").write_text(f"<!doctype html><html lang='en'><meta charset='utf-8'><title>ASL {split_label} suite</title>"
         "<style>body{max-width:1050px;margin:36px auto;padding:0 20px;font:16px/1.6 system-ui;background:#10151e;color:#ecf2fc}"
         "table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:12px;border-bottom:1px solid #44546b}a{color:#64dbcd}</style>"
-        f"<h1>{len(m['cases'])} paired validation cases</h1><p>Each case has matching control/mixed streams. Five targets per minute; "
+        f"<h1>{len(m['cases'])} paired {split_label} cases</h1><p>Each case has matching control/mixed streams. Five targets per minute; "
         "the 10-sign cases run twice as long. These are source-linked landmarks, with tracking gaps preserved.</p>"
         +coverage_html+
         "<table><thead><tr><th>Case</th><th>Demonstrations → stream</th><th>Signs</th><th>Each stream</th><th>Inspect</th></tr></thead><tbody>"
@@ -303,12 +335,13 @@ def main():
                         help="frozen source assignments and audit directory")
     parser.add_argument("--data-dir",type=Path)
     parser.add_argument("--seed",type=int,default=0)
+    parser.add_argument("--split",choices=("val","test"),default="val")
     parser.add_argument("--layout",choices=("pilot","expanded"),default="pilot",
                         help="pilot: original six cases; expanded: twelve cases per vocabulary size with 5s buffers")
     args=parser.parse_args()
     dirs={d:args.data_dir/d for d in ("asl","ipn")}if args.data_dir else None
     try:
-        generate_suite(args.out,args.protocol,dirs,args.seed,layout=args.layout)
+        generate_suite(args.out,args.protocol,dirs,args.seed,layout=args.layout,split=args.split)
     except (OSError,ValueError,KeyError)as exc:
         parser.exit(1,f"suite generation failed: {exc}\n")
     print(f"Saved {args.out}/index.html")

@@ -27,7 +27,10 @@ def write_preview(path, streams, timelines, manifest, demos):
             "demos": [{"label": row["label"], "frames": frames(rec, row["start"], row["end"])}
                       for row, rec in zip(manifest["demonstrations"], demos)]}
     payload = json.dumps(data, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
-    path.write_text(HTML.replace("__PAYLOAD__", payload))
+    split_label = {"val": "validation", "test": "test"}[manifest["split"]]
+    template = HTML.replace("Paired ASL validation example", f"Paired ASL {split_label} example")
+    template = template.replace("validation only", f"{split_label} only")
+    path.write_text(template.replace("__PAYLOAD__", payload))
 
 
 def render_preview(example_dir: Path):
@@ -58,7 +61,8 @@ def render_preview(example_dir: Path):
         frame = min(round(seconds * FPS), streams["control"].num_frames - 1)
         im = Image.new("RGB", (960, 460), "#10151e")
         d = ImageDraw.Draw(im)
-        d.text((16, 10), f"Paired ASL validation example   |   {seconds:.2f} / {total:.0f}s   |   ground-truth labels", fill="#ecf2fc", font=font)
+        split_label = {"val": "validation", "test": "test"}[manifest["split"]]
+        d.text((16, 10), f"Paired ASL {split_label} example   |   {seconds:.2f} / {total:.0f}s   |   ground-truth labels", fill="#ecf2fc", font=font)
         for j, name in enumerate(("control", "mixed")):
             x0, y0, width, height = 16 + j*480, 62, 448, 336
             d.text((x0, 36), "Targets + NOG" if name == "control" else "Targets + NOG + unregistered signs", fill="#ecf2fc", font=font)
