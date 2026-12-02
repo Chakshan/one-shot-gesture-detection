@@ -1,0 +1,132 @@
+{
+  "architectures": {
+    "conv": {
+      "model": {
+        "dilations": [
+          1,
+          2,
+          4,
+          8
+        ],
+        "dropout": 0.1,
+        "embedding_dim": 128,
+        "kernel_size": 3,
+        "pooling": "segments",
+        "segments": 3,
+        "width": 128
+      },
+      "model_type": "ConvSettings",
+      "selected_from_validation_sha256": "2e9a0c2c56a6750a3aa59fdaf83368af2b7ba6cbb7afdef208505aa207952a60",
+      "selected_weight": 1.0
+    },
+    "dual_shape": {
+      "model": {
+        "dilations": [
+          1,
+          2,
+          4,
+          8
+        ],
+        "dropout": 0.1,
+        "dynamic_embedding_dim": 64,
+        "dynamic_weight": 0.5,
+        "dynamic_width": 64,
+        "embedding_dim": 192,
+        "kernel_size": 3,
+        "pooling": "segments",
+        "segments": 3,
+        "smoothing_kernel": 3,
+        "width": 128
+      },
+      "model_type": "DualShapeSettings",
+      "selected_from_validation_sha256": "82168184e59de92b37aa73778071ce931a8eec4f594ba2f30980247bf48fcdf0",
+      "selected_weight": 0.3
+    }
+  },
+  "encoder_settings": {
+    "asl_split": "signers",
+    "asl_trim": null,
+    "augment_movement_scale": [
+      1.0,
+      1.0
+    ],
+    "augment_noise": 0.0,
+    "augment_rotation_degrees": 0.0,
+    "augment_span": [
+      1.0,
+      1.0
+    ],
+    "background_windows": 10,
+    "dataset_weights": [],
+    "episode_gestures": 5,
+    "max_window_s": 3.0,
+    "min_recent_presence": 0.5,
+    "min_support_presence": 0.7,
+    "position": false,
+    "query_subject": "any",
+    "recent_window_s": 1.0,
+    "window_headroom": 1.25
+  },
+  "initial_experiment_sha256": "86a5b2a6759e611339c049e949464a1977c7668dba1cf3e0044d606eca73a4c0",
+  "interpretation": "Mean and sample standard deviation across training seeds; not dataset confidence intervals",
+  "jobs": [
+    {
+      "architecture": "conv",
+      "id": "conv_bg0_seed1",
+      "seed": 1,
+      "weight": 0.0
+    },
+    {
+      "architecture": "conv",
+      "id": "conv_bg1_seed1",
+      "seed": 1,
+      "weight": 1.0
+    },
+    {
+      "architecture": "dual_shape",
+      "id": "dual_shape_bg0_seed1",
+      "seed": 1,
+      "weight": 0.0
+    },
+    {
+      "architecture": "dual_shape",
+      "id": "dual_shape_bg0.3_seed1",
+      "seed": 1,
+      "weight": 0.3
+    },
+    {
+      "architecture": "conv",
+      "id": "conv_bg0_seed2",
+      "seed": 2,
+      "weight": 0.0
+    },
+    {
+      "architecture": "conv",
+      "id": "conv_bg1_seed2",
+      "seed": 2,
+      "weight": 1.0
+    },
+    {
+      "architecture": "dual_shape",
+      "id": "dual_shape_bg0_seed2",
+      "seed": 2,
+      "weight": 0.0
+    },
+    {
+      "architecture": "dual_shape",
+      "id": "dual_shape_bg0.3_seed2",
+      "seed": 2,
+      "weight": 0.3
+    }
+  ],
+  "negative_policy": "nog",
+  "negative_windows": 10,
+  "purpose": "Repeat the baseline and validation-selected configuration per architecture",
+  "report_seeds": [
+    0,
+    1,
+    2
+  ],
+  "selection": "Seed-zero validation recall at budget_0.5; ties fewer FP then lower background weight",
+  "steps": 30000
+}
