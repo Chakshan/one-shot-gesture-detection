@@ -27,6 +27,10 @@ Generated streams/previews:
   runs/asl_detection/test/streams/
 Open:
   open runs/asl_detection/test/streams/index.html
+Model comparison, including validation and actual test FP/min at identical thresholds:
+  open runs/asl_detection/test/evaluations/seed0/report.html
+Per-model threshold certificates, raw scores, event attribution and reports are stored below
+  runs/asl_detection/test/evaluations/seed0/models/
 Regenerate into a NEW directory using the same sources and code:
   .venv/bin/python -m gesture.data.synthetic_suite --split test --layout expanded --seed 1000 --out runs/asl_detection/test/streams_regenerated
 
@@ -36,3 +40,5 @@ Test evaluation uses saved validation thresholds without a sweep or model select
 Certificates bind thresholds to a selected checkpoint, source assignments, scoring rules and
 inference code. The actual test FP/min may exceed the validation budget and is reported unchanged.
 All planned configurations are reported; later configuration choices use validation results.
+Original tracking gaps remain part of the headline evaluation: 21 of 180 target performances
+fall below the demonstration-quality presence threshold and were retained as stream targets.
