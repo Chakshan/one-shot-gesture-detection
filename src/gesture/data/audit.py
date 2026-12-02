@@ -2,7 +2,7 @@
 
 Run from the repository root::
 
-    .venv/bin/python -m gesture.data.audit --out protocols/asl_synthetic_v1
+    .venv/bin/python -m gesture.data.audit --out benchmarks/asl_detection/source_splits
 
 Reads every indexed raw ASL/IPN Recording; never edits source data. Outputs splits.json,
 recordings.csv, segments.csv, audit.json and report.txt. Repeating the command checks that
@@ -394,6 +394,8 @@ def text_report(result: Audit) -> str:
               "  Paths in recordings.csv are relative to that dataset's directory; source='raw'; FPS=30.",
               "  Segment ranges are [start,end); eligibility columns do not exclude evaluation instances.",
               "  Re-run the command with the same --out to check identical output; changed audits are refused.",
+              # Retain the original command in the frozen audit's byte-identical report.
+              # This historical path remains a compatibility link to benchmarks/asl_detection/source_splits.
               "  Example: .venv/bin/python -m gesture.data.audit --out protocols/asl_synthetic_v1"]
     return "\n".join(lines) + "\n"
 

@@ -1,4 +1,4 @@
-Frozen expanded synthetic ASL validation suite (version 2)
+Frozen synthetic ASL validation suite
 
 24 paired cases: twelve 5-sign cases (60s each) and twelve 10-sign cases (120s each).
 Each case has matching control and mixed streams: 48 streams, 36 minutes per condition,
@@ -6,13 +6,13 @@ Each case has matching control and mixed streams: 48 streams, 36 minutes per con
 reused source performances are not independent samples.
 
 Generated landmarks, demonstrations and interactive previews:
-  runs/asl_synthetic_v2/suite_s0/
+  runs/asl_detection/validation/streams/
 Open the overview:
-  open runs/asl_synthetic_v2/suite_s0/index.html
+  open runs/asl_detection/validation/streams/index.html
 
-Source protocol: protocols/asl_synthetic_v1/. Only its validation sources are used.
-The original protocols/asl_synthetic_suite_v1/ and runs/asl_synthetic_v1/suite_s0/ remain unchanged.
-Version 2 is a separately generated suite, rather than an append to the original six cases.
+Source splits and audit: benchmarks/asl_detection/source_splits/. Only its validation sources are used.
+The original benchmarks/asl_detection/archive/validation_pilot/ and runs/asl_detection/archive/validation_pilot/suite_s0/ remain unchanged.
+The current suite was generated separately, rather than appended to the original six cases.
 
 Selection
   5-way: choose twelve of eighteen eligible directed demo/stream person pairings, maximizing
@@ -53,7 +53,7 @@ Files
   Actual landmark arrays, demonstration copies and previews remain under git-ignored runs/.
 
 Regenerate the entire suite into a NEW directory with unchanged code and source data:
-  .venv/bin/python -m gesture.data.synthetic_suite --layout expanded --seed 0 --out runs/asl_synthetic_v2/suite_s0_regenerated
+  .venv/bin/python -m gesture.data.synthetic_suite --layout expanded --seed 0 --out runs/asl_detection/validation/streams_regenerated
 Compare generated suite.json, case manifests and annotations against this frozen metadata.
 The full suite order matters: coverage selection depends on previous cases. A single case's seed
 alone is insufficient to reproduce its coverage-based selections; its manifest records all inputs.

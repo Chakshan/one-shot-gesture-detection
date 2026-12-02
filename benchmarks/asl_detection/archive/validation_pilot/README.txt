@@ -1,7 +1,7 @@
-Frozen synthetic ASL validation suite specification
+Archived six-case ASL validation pilot
 
 This directory preserves the selected cases, source frame mappings, annotations, hashes, and source reuse report.
-Generated landmark arrays, demonstration copies, and HTML previews live in runs/asl_synthetic_v1/suite_s0/.
+Generated landmark arrays, demonstration copies, and HTML previews live in runs/asl_detection/archive/validation_pilot/suite_s0/.
 These metadata files are intended to be committed; generated arrays and results remain under git-ignored runs/.
 
 Files
@@ -25,7 +25,7 @@ Annotation columns
 
 To regenerate into a NEW directory using the current source data and generator:
 
-.venv/bin/python -m gesture.data.synthetic_suite --out runs/asl_synthetic_v1/suite_s0_reproduced
+.venv/bin/python -m gesture.data.synthetic_suite --layout pilot --out runs/asl_detection/archive/validation_pilot/reproduced
 
 Compare the selected source ranges, demonstrations, vocabularies, annotations and output_sha256
 values with these frozen cases. Code-provenance hashes change when generator/preview code changes,

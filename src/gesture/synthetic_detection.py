@@ -1,8 +1,8 @@
 """Verify DTW/encoder continuous detection on the paired synthetic validation example.
 
     .venv/bin/python -m gesture.synthetic_detection \
-        --example runs/asl_synthetic_v1/val_5way_s0 --run asl_s0 \
-        --out runs/asl_synthetic_v1/val_5way_s0_detection
+        --example runs/asl_detection/archive/validation_pilot/val_5way_s0 --run asl_s0 \
+        --out runs/asl_detection/archive/validation_pilot/example_detection
 
 CPU inference by default; no training or held-out test evaluation. The encoder checkpoint
 is selected by the EXISTING smoothed ASL validation classification rule. Both methods use
@@ -31,7 +31,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from gesture.config import ASL_DIR, FPS, IPN_DIR, REPO_ROOT
+from gesture.config import ASL_DIR, ASL_SOURCE_SPLITS, FPS, IPN_DIR
 from gesture.data.audit import digest, json_text
 from gesture.data.recording import load_recording, recording_path
 from gesture.data.synthetic import Sources, verify
@@ -339,7 +339,7 @@ def scoring_code():
                                        "encoder/models/dual_shape.py", "encoder/train.py", "encoder/settings.py")}
 
 
-def evaluate_example(example: Path, out: Path, run: Path, protocol: Path = REPO_ROOT / "protocols/asl_synthetic_v1",
+def evaluate_example(example: Path, out: Path, run: Path, protocol: Path = ASL_SOURCE_SPLITS,
                      step: int | None = None, device: torch.device = torch.device("cpu"),
                      data_dirs=None, scores_from: Path | None = None, budgets=(.1, .5, 1.)):
     if out.exists():
@@ -490,7 +490,8 @@ def main():
     parser.add_argument("--out",type=Path,required=True)
     parser.add_argument("--run",default="asl_s0")
     parser.add_argument("--step",type=int)
-    parser.add_argument("--protocol",type=Path,default=REPO_ROOT/"protocols/asl_synthetic_v1")
+    parser.add_argument("--source-splits","--protocol",dest="protocol",type=Path,default=ASL_SOURCE_SPLITS,
+                        help="frozen source assignments and audit directory")
     parser.add_argument("--data-dir",type=Path)
     parser.add_argument("--device",choices=("cpu","mps"),default="cpu")
     parser.add_argument("--scores-from",type=Path)

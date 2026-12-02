@@ -1,7 +1,7 @@
 """Freeze paired synthetic validation cases with explicit coverage and source reuse.
 
-    .venv/bin/python -m gesture.data.synthetic_suite --out runs/asl_synthetic_v1/suite_s0
-    .venv/bin/python -m gesture.data.synthetic_suite --layout expanded --out runs/asl_synthetic_v2/suite_s0
+    .venv/bin/python -m gesture.data.synthetic_suite --layout expanded --out runs/asl_detection/validation/streams
+    .venv/bin/python -m gesture.data.synthetic_suite --layout pilot --out runs/asl_detection/archive/validation_pilot/reproduced
 
 Each case has a control/mixed pair and its own original cross-person demonstrations.
 5-way: 60s, five unique target events, two unregistered signs. 10-way: 120s, ten target
@@ -22,7 +22,7 @@ import tempfile
 from collections import Counter,defaultdict
 from pathlib import Path
 
-from gesture.config import ASL_DIR,FPS,IPN_DIR,REPO_ROOT
+from gesture.config import ASL_DIR,ASL_SOURCE_SPLITS,FPS,IPN_DIR
 from gesture.data.audit import digest,json_text
 from gesture.data.synthetic import ExampleSettings,Sources,write_example
 from gesture.data.synthetic_metadata import CASE_MANIFEST
@@ -175,7 +175,7 @@ def source_usage(cases,sources):
     return rows,summary
 
 
-def generate_suite(out,protocol=REPO_ROOT/"protocols/asl_synthetic_v1",data_dirs=None,seed=0,pair_count=3,layout="pilot"):
+def generate_suite(out,protocol=ASL_SOURCE_SPLITS,data_dirs=None,seed=0,pair_count=3,layout="pilot"):
     if out.exists():
         raise FileExistsError(f"{out} exists; choose a new output directory")
     sources=Sources(protocol,data_dirs or {"asl":ASL_DIR,"ipn":IPN_DIR})
@@ -299,7 +299,8 @@ def write_suite_report(out,m):
 def main():
     parser=argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out",type=Path,required=True)
-    parser.add_argument("--protocol",type=Path,default=REPO_ROOT/"protocols/asl_synthetic_v1")
+    parser.add_argument("--source-splits","--protocol",dest="protocol",type=Path,default=ASL_SOURCE_SPLITS,
+                        help="frozen source assignments and audit directory")
     parser.add_argument("--data-dir",type=Path)
     parser.add_argument("--seed",type=int,default=0)
     parser.add_argument("--layout",choices=("pilot","expanded"),default="pilot",

@@ -1,9 +1,9 @@
 """Render a focused, annotated replay from saved detection scores; no new inference.
 
     .venv/bin/python -m gesture.detection_replay \
-      --example runs/asl_synthetic_v1/val_5way_s0 \
-      --results runs/asl_synthetic_v1/val_5way_s0_detection \
-      --out runs/asl_synthetic_v1/north_timing
+      --example runs/asl_detection/archive/validation_pilot/val_5way_s0 \
+      --results runs/asl_detection/archive/validation_pilot/val_5way_s0_detection \
+      --out runs/asl_detection/archive/validation_pilot/north_timing_replayed
 
 Uses the optional development Pillow dependency. Writes normal/half-speed GIFs and an
 HTML viewer. The frame timestamps, annotations and match counts refer to original 30fps

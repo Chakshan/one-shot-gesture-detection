@@ -1,7 +1,8 @@
 """Evaluate DTW and an existing encoder over a fixed paired ASL validation suite.
 
     .venv/bin/python -m gesture.synthetic_suite_detection \
-      --suite runs/asl_synthetic_v1/suite_s0 --out runs/asl_synthetic_v1/suite_s0_detection
+      --suite runs/asl_detection/validation/streams \
+      --out runs/asl_detection/validation/evaluations/new_model
 
 One threshold per method is fitted across ALL vocabularies/cases/conditions. Results are
 validation diagnostics, not an unbiased test estimate. All source reuse is preserved in
@@ -23,7 +24,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from gesture.config import ASL_DIR,IPN_DIR,REPO_ROOT
+from gesture.config import ASL_DIR,ASL_SOURCE_SPLITS,IPN_DIR
 from gesture.data.audit import digest,json_text
 from gesture.data.synthetic_metadata import case_metadata_paths
 from gesture.dtw import DTWDetector,DTWSettings
@@ -76,7 +77,7 @@ def suite_aggregates(method,policy,tau,streams,cases):
     return rows
 
 
-def evaluate_suite(suite,out,run=RUNS_DIR/"asl_s0",protocol=REPO_ROOT/"protocols/asl_synthetic_v1",
+def evaluate_suite(suite,out,run=RUNS_DIR/"asl_s0",protocol=ASL_SOURCE_SPLITS,
                    data_dirs=None,step=None,device=torch.device("cpu"),budgets=(.1,.5,1.),scores_from=None,dtw_from=None):
     if out.exists():
         raise FileExistsError(f"{out} exists; choose a new output directory")
@@ -299,7 +300,8 @@ def main():
     parser.add_argument("--out",type=Path,required=True)
     parser.add_argument("--run",default="asl_s0")
     parser.add_argument("--step",type=int)
-    parser.add_argument("--protocol",type=Path,default=REPO_ROOT/"protocols/asl_synthetic_v1")
+    parser.add_argument("--source-splits","--protocol",dest="protocol",type=Path,default=ASL_SOURCE_SPLITS,
+                        help="frozen source assignments and audit directory")
     parser.add_argument("--data-dir",type=Path)
     parser.add_argument("--device",choices=("cpu","mps"),default="cpu")
     parser.add_argument("--fp-budgets",type=float,nargs="+",default=[.1,.5,1.])

@@ -12,6 +12,7 @@ All use conv/segments, seed 0, 30k steps. Eight-hour default queue budget, inclu
 runs are treated as completed. No automatic optimizer-state resume is claimed. A STOP file
 in the run directory requests stopping after the current job/evaluation. Local only: no
 network, notifications, repository commits, test evaluation, or changes to source data.
+This original pilot runner retains its archived six-case suite by default.
 """
 
 import argparse
@@ -32,7 +33,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from gesture.config import REPO_ROOT
+from gesture.config import ASL_PILOT_STREAMS,ASL_SOURCE_SPLITS,REPO_ROOT
 from gesture.data.audit import digest,json_text
 from gesture.encoder.controlled import FrozenSamplerFactory
 from gesture.encoder.evaluate import select_step
@@ -41,8 +42,8 @@ from gesture.encoder.sampler import RecordingPool
 from gesture.encoder.settings import EncoderSettings
 from gesture.encoder.train import TrainSettings,load_checkpoint,train
 
-DEFAULT_PROTOCOL=REPO_ROOT/"protocols/asl_synthetic_v1"
-DEFAULT_SUITE=REPO_ROOT/"runs/asl_synthetic_v1/suite_s0"
+DEFAULT_PROTOCOL=ASL_SOURCE_SPLITS
+DEFAULT_SUITE=ASL_PILOT_STREAMS
 
 
 def now():
@@ -66,7 +67,7 @@ def configurations():
 
 
 def source_files():
-    paths=[p for root in (REPO_ROOT/"src",REPO_ROOT/"tests",REPO_ROOT/"protocols")
+    paths=[p for root in (REPO_ROOT/"src",REPO_ROOT/"tests",REPO_ROOT/"benchmarks")
            for p in root.rglob("*")if p.is_file() and (p.suffix in (".py",".json",".csv",".txt"))]
     paths += [REPO_ROOT/"pyproject.toml",REPO_ROOT/"uv.lock"]
     return sorted(paths)

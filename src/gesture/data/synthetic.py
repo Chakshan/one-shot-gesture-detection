@@ -28,7 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
-from gesture.config import ASL_DIR, FPS, IPN_DIR, REPO_ROOT
+from gesture.config import ASL_DIR, ASL_SOURCE_SPLITS, FPS, IPN_DIR
 from gesture.data.audit import digest, json_text
 from gesture.data.recording import (Recording, VideoInfo, load_recording, recording_path,
                                     save_recording, save_video_index, video_index_path)
@@ -501,7 +501,8 @@ def write_example(sources, settings, out, selection=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--protocol", type=Path, default=REPO_ROOT / "protocols/asl_synthetic_v1")
+    parser.add_argument("--source-splits", "--protocol", dest="protocol", type=Path, default=ASL_SOURCE_SPLITS,
+                        help="frozen source assignments and audit directory")
     parser.add_argument("--data-dir", type=Path, default=None)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=0)
