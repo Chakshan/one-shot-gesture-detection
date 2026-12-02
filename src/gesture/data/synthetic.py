@@ -1,6 +1,6 @@
 """Paired, validation-only synthetic ASL detection examples (no model inference).
 
-    .venv/bin/python -m gesture.data.synthetic --out runs/asl_synthetic_example
+    .venv/bin/python -m gesture.data.synthetic --out runs/asl_detection/validation/example
 
 Consumes the frozen source audit, verifies the source hashes, and writes two Recordings,
 separate demonstrations, complete source/annotation manifests, an offline animated HTML
@@ -346,8 +346,8 @@ def verify(sources, streams, timelines, manifest):
         raise ValueError("both control and mixed streams are required")
     expected_length = round(manifest["settings"]["seconds"] * FPS)
     demo_videos = {r["video"] for r in manifest["demonstrations"]}
-    ways = manifest["settings"].get("ways",5)
-    distractor_events = manifest["settings"].get("distractor_events",2)
+    ways = manifest["settings"]["ways"]
+    distractor_events = manifest["settings"]["distractor_events"]
     if (ways not in (5,10) or len(vocabulary) != ways or len(manifest["demonstrations"]) != ways
             or {d["label"] for d in manifest["demonstrations"]} != vocabulary
             or manifest["demo_subject"] == manifest["stream_asl_subject"]):
@@ -501,7 +501,7 @@ def write_example(sources, settings, out, selection=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--source-splits", "--protocol", dest="protocol", type=Path, default=ASL_SOURCE_SPLITS,
+    parser.add_argument("--source-splits", dest="protocol", metavar="DIR", type=Path, default=ASL_SOURCE_SPLITS,
                         help="frozen source assignments and audit directory")
     parser.add_argument("--data-dir", type=Path, default=None)
     parser.add_argument("--out", type=Path, required=True)

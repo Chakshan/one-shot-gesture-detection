@@ -2,7 +2,7 @@ ASL gesture-detection benchmark
 
 Current specifications (committed metadata)
   source_splits/: the frozen source audit and train/validation/test assignments.
-    The five original audit files are preserved byte for byte. This directory applies to all splits.
+    Frozen assignments and source inventories apply to all splits.
   validation/: the current 24-case synthetic validation suite: case manifests, stream annotations,
     coverage/reuse report and construction verification. This is development validation data.
   archive/validation_pilot/: metadata for the original six-case validation pilot.
@@ -25,15 +25,13 @@ Generate the current layout into a NEW directory:
 Evaluate a model into a NEW results directory:
   .venv/bin/python -m gesture.synthetic_suite_detection --suite runs/asl_detection/validation/streams --run <training-run> --out runs/asl_detection/validation/evaluations/<experiment>
 
-Source paths default to benchmarks/asl_detection/source_splits/. Override with --source-splits;
-the previous --protocol option remains an alias. Suite generation still offers the explicit
---layout pilot option for reproducing the archived six-case experiment.
+Source paths default to benchmarks/asl_detection/source_splits/. Override with --source-splits.
+Suite generation also offers --layout pilot to generate a six-case example in the current file format.
 
 Folder names describe purpose, not revisions. Existing suites are frozen: do not overwrite their
 contents. Archive a superseded suite under a descriptive name if its scientific definition changes.
 Internal schema identifiers and historical provenance fields remain intact to preserve hashes.
 
-Historical paths under protocols/ and runs/asl_synthetic_v1/ or runs/asl_synthetic_v2/ are
-compatibility symlinks. Saved plans, reports, checkpoints and source snapshots keep their original
-path strings and hashes. Use the canonical paths above for new work. Historical source-code cache
-guards still reject source revisions that differ; directory aliases do not bypass those checks.
+Tools accept only the canonical paths, metadata filenames and command-line options described above.
+Archived runs retain their original path strings and source snapshots as historical records; they
+are not rewritten or supported through compatibility links or legacy metadata readers.

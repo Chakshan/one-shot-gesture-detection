@@ -299,7 +299,7 @@ def write_suite_report(out,m):
 def main():
     parser=argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out",type=Path,required=True)
-    parser.add_argument("--source-splits","--protocol",dest="protocol",type=Path,default=ASL_SOURCE_SPLITS,
+    parser.add_argument("--source-splits",dest="protocol",metavar="DIR",type=Path,default=ASL_SOURCE_SPLITS,
                         help="frozen source assignments and audit directory")
     parser.add_argument("--data-dir",type=Path)
     parser.add_argument("--seed",type=int,default=0)

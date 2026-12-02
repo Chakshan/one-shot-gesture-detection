@@ -157,18 +157,6 @@ def test_suite_is_reproducible_and_has_six_paired_cases(suite_sources,tmp_path):
         p.relative_to(two):p.read_bytes()for p in two.rglob("*")if p.is_file()}
     loaded,cases=read_suite(one,protocol,dirs)
     assert list(cases)==a["case_order"] and loaded==a
-    # Previously generated suites retain their original filenames and hash field.
-    legacy=json.loads((two/"suite.json").read_text())
-    for spec in legacy["cases"].values():
-        folder=two/spec["path"]
-        (folder/"case_manifest.json").rename(folder/"example.json")
-        (folder/"stream_annotations.csv").rename(folder/"timeline.csv")
-        spec["example_sha256"]=spec.pop("case_manifest_sha256")
-    (two/"suite.json").write_text(json.dumps(legacy))
-    _,legacy_cases=read_suite(two,protocol,dirs)
-    for case_id in cases:
-        assert legacy_cases[case_id]["manifest"]==cases[case_id]["manifest"]
-        assert legacy_cases[case_id]["timeline"]==cases[case_id]["timeline"]
     with pytest.raises(FileExistsError):
         generate_suite(one,protocol,dirs)
     path=one/a["cases"][a["case_order"][0]]["path"]/"case_manifest.json"

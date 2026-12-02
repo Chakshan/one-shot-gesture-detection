@@ -14,7 +14,6 @@ ASL_SOURCE_SPLITS = ASL_DETECTION_BENCHMARK / "source_splits"
 ASL_VALIDATION_METADATA = ASL_DETECTION_BENCHMARK / "validation"
 ASL_DETECTION_RUNS = REPO_ROOT / "runs" / "asl_detection"
 ASL_VALIDATION_STREAMS = ASL_DETECTION_RUNS / "validation" / "streams"
-ASL_PILOT_STREAMS = ASL_DETECTION_RUNS / "archive" / "validation_pilot" / "suite_s0"
 
 # IPN Hand videos are 640x480 at 30 fps; IPN HandS landmarks are indexed on frames extracted at 30 fps.
 FPS = 30

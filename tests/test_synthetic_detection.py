@@ -16,7 +16,7 @@ from gesture.encoder.models import build_model
 from gesture.encoder.models.conv import ConvSettings
 from gesture.encoder.settings import EncoderSettings
 from gesture.evaluation import EvalSettings, ScoredStream, evaluate
-from gesture.synthetic_detection import (evaluate_example, evaluate_pooled, event_details, load_example, load_scores, metrics, save_scores,
+from gesture.synthetic_detection import (evaluate_example, evaluate_pooled, event_details, load_scores, metrics, save_scores,
                                          score_pair, select_operating_points, threshold_sweep)
 
 
@@ -135,21 +135,6 @@ def example_and_run(frozen_example,tmp_path):
     torch.save({"model":model.state_dict(),"model_type":"ConvSettings","settings":dataclasses.asdict(settings),
                 "step":0},run/"step_00000.pt")
     return example,run,protocol,dirs,settings,model
-
-
-def test_case_metadata_rename_preserves_legacy_loading(example_and_run):
-    example,_,protocol,dirs,_,_=example_and_run
-    manifest,recordings,timeline,demos=load_example(example,protocol,dirs)
-    (example/"case_manifest.json").rename(example/"example.json")
-    (example/"stream_annotations.csv").rename(example/"timeline.csv")
-    old_manifest,old_recordings,old_timeline,old_demos=load_example(example,protocol,dirs)
-    assert old_manifest==manifest and old_timeline==timeline and tuple(old_demos)==tuple(demos)
-    for condition in recordings:
-        np.testing.assert_equal(old_recordings[condition].landmarks,recordings[condition].landmarks)
-    # Partial migrations must fail rather than combining a new manifest with old annotations.
-    (example/"case_manifest.json").write_bytes((example/"example.json").read_bytes())
-    with pytest.raises(FileNotFoundError):
-        load_example(example,protocol,dirs)
 
 
 def test_encoder_batching_and_both_methods_do_not_read_future_frames(example_and_run):

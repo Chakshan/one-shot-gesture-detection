@@ -38,10 +38,10 @@ Filename migration
   sources or generated landmark hashes. suite.json now calls its per-case hash case_manifest_sha256.
   Original suite.json SHA-256: 49613f7451ddfbd746295f5f7a7a7b648f881c86bbe35e4f57aafd9a31854731.
   Stored code hashes describe the original generation revision and were deliberately retained.
-  Readers accept the legacy filenames and suite hash field, keeping existing runs readable.
+  Current tools accept only case_manifest.json, stream_annotations.csv and current hash fields.
   Existing generated suites, saved reports and overnight source snapshots are left unchanged.
   Evaluation caches require identical code fingerprints; evaluate into a new directory after code
-  changes rather than editing old cache metadata. Saved-score replay accepts both filename versions.
+  changes rather than editing old cache metadata. Original generated runs are historical records.
 
 The cases are development validation data. No test subjects or test sign pool are used.
 Each case has matching control and mixed streams; reuse across cases is explicit in source_usage.csv.

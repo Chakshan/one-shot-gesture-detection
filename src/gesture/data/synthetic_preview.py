@@ -33,7 +33,7 @@ def write_preview(path, streams, timelines, manifest, demos):
 def render_preview(example_dir: Path):
     """Render a 10 fps GIF and contact sheet using the optional development Pillow dependency.
 
-    Run: .venv/bin/python -m gesture.data.synthetic_preview runs/asl_synthetic_example
+    Run: .venv/bin/python -m gesture.data.synthetic_preview runs/asl_detection/validation/example
     These previews do not change the 30 fps model inputs or their missing-frame masks.
     """
     import csv

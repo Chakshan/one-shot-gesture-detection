@@ -1,9 +1,9 @@
 """Render a focused, annotated replay from saved detection scores; no new inference.
 
     .venv/bin/python -m gesture.detection_replay \
-      --example runs/asl_detection/archive/validation_pilot/val_5way_s0 \
-      --results runs/asl_detection/archive/validation_pilot/val_5way_s0_detection \
-      --out runs/asl_detection/archive/validation_pilot/north_timing_replayed
+      --example runs/asl_detection/validation/example \
+      --results runs/asl_detection/validation/evaluations/example \
+      --out runs/asl_detection/validation/replays/north_timing
 
 Uses the optional development Pillow dependency. Writes normal/half-speed GIFs and an
 HTML viewer. The frame timestamps, annotations and match counts refer to original 30fps
@@ -65,9 +65,9 @@ def render_replay(example, results, out, start=23.8, end=26.8):
     manifest=json.loads(manifest_path.read_text())
     config=json.loads((results/"config.json").read_text())
     key = config["cache_key"]
-    if digest(manifest_path)!=key.get("case_manifest_sha256", key.get("example_sha256")):
+    if digest(manifest_path)!=key["case_manifest_sha256"]:
         raise ValueError("example differs from scored example")
-    if digest(annotations_path)!=key.get("stream_annotations_sha256", key.get("timeline_sha256")):
+    if digest(annotations_path)!=key["stream_annotations_sha256"]:
         raise ValueError("annotations differ from scored example")
     if digest(results/"scores_encoder.npz")!=config["score_sha256"]["encoder"]:
         raise ValueError("score archive differs from recorded hash")

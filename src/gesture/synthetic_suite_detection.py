@@ -43,7 +43,7 @@ def read_suite(suite,protocol,data_dirs):
     for name,sha in m["protocol_sha256"].items():
         if digest(protocol/name)!=sha:
             raise ValueError("suite and frozen protocol differ")
-    order=m.get("case_order",list(m["cases"]))
+    order=m["case_order"]
     if not order or len(set(order))!=len(order) or set(order)!=set(m["cases"]):
         raise ValueError("suite case order does not cover every case exactly once")
     cases={}
@@ -53,7 +53,7 @@ def read_suite(suite,protocol,data_dirs):
         if "/"in case_id or not path.resolve().is_relative_to(suite.resolve()):
             raise ValueError("invalid case identity or path")
         manifest_path, _ = case_metadata_paths(path)
-        manifest_sha256 = spec.get("case_manifest_sha256", spec.get("example_sha256"))
+        manifest_sha256 = spec["case_manifest_sha256"]
         if digest(manifest_path)!=manifest_sha256:
             raise ValueError(f"{case_id}: example differs from frozen suite")
         example,recs,timeline,demos=load_example(path,protocol,data_dirs)
@@ -300,7 +300,7 @@ def main():
     parser.add_argument("--out",type=Path,required=True)
     parser.add_argument("--run",default="asl_s0")
     parser.add_argument("--step",type=int)
-    parser.add_argument("--source-splits","--protocol",dest="protocol",type=Path,default=ASL_SOURCE_SPLITS,
+    parser.add_argument("--source-splits",dest="protocol",metavar="DIR",type=Path,default=ASL_SOURCE_SPLITS,
                         help="frozen source assignments and audit directory")
     parser.add_argument("--data-dir",type=Path)
     parser.add_argument("--device",choices=("cpu","mps"),default="cpu")

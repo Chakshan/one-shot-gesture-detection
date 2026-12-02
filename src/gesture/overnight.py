@@ -12,7 +12,6 @@ All use conv/segments, seed 0, 30k steps. Eight-hour default queue budget, inclu
 runs are treated as completed. No automatic optimizer-state resume is claimed. A STOP file
 in the run directory requests stopping after the current job/evaluation. Local only: no
 network, notifications, repository commits, test evaluation, or changes to source data.
-This original pilot runner retains its archived six-case suite by default.
 """
 
 import argparse
@@ -33,7 +32,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from gesture.config import ASL_PILOT_STREAMS,ASL_SOURCE_SPLITS,REPO_ROOT
+from gesture.config import ASL_SOURCE_SPLITS,ASL_VALIDATION_STREAMS,REPO_ROOT
 from gesture.data.audit import digest,json_text
 from gesture.encoder.controlled import FrozenSamplerFactory
 from gesture.encoder.evaluate import select_step
@@ -43,7 +42,7 @@ from gesture.encoder.settings import EncoderSettings
 from gesture.encoder.train import TrainSettings,load_checkpoint,train
 
 DEFAULT_PROTOCOL=ASL_SOURCE_SPLITS
-DEFAULT_SUITE=ASL_PILOT_STREAMS
+DEFAULT_SUITE=ASL_VALIDATION_STREAMS
 
 
 def now():
@@ -90,8 +89,8 @@ def prepare(out,hours=8.,steps=30000,benchmark_steps=250,protocol=DEFAULT_PROTOC
         raise ValueError("less than 5 GiB free disk space")
     m=json.loads((protocol/"splits.json").read_text())
     suite_manifest=json.loads((suite/"suite.json").read_text())
-    if len(suite_manifest["cases"])!=6:
-        raise ValueError("expected the frozen six-case validation suite")
+    if not suite_manifest["cases"]:
+        raise ValueError("validation suite has no cases")
     settings=EncoderSettings(train_gestures=tuple(m["asl"]["gestures"]["train"]),model=ConvSettings(pooling="segments"))
     plan={"created_utc":now(),"directory":str(out.resolve()),"protocol":str(protocol.resolve()),"suite":str(suite.resolve()),
           "suite_sha256":digest(suite/"suite.json"),"hours":hours,"steps":steps,"benchmark_steps":benchmark_steps,
@@ -223,7 +222,7 @@ def report(out,state):
     lines=["Overnight ASL experiment", "",f"Status: {state['status']}",f"Updated: {state['updated_utc']}",
            "One architecture (conv/segments), seed 0. New frozen background split. Ten negatives per episode.",
            "Checkpoint selection: existing smoothed ASL validation classification accuracy.",
-           "Detection thresholds fit on the six-case validation suite; these are development results, not final test performance.",
+           "Detection thresholds fit on the configured validation suite; these are development results, not final test performance.",
            "Paired and cross-case source reuse is recorded in the frozen suite; no confidence intervals are claimed.",""]
     for job in state["jobs"]:
         lines.append(f"{job['id']}: {job['status']}"+(f" ({job['detail']})"if job.get("detail")else""))

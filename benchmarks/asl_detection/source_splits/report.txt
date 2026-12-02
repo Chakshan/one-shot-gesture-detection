@@ -78,4 +78,4 @@ Output guide
   Paths in recordings.csv are relative to that dataset's directory; source='raw'; FPS=30.
   Segment ranges are [start,end); eligibility columns do not exclude evaluation instances.
   Re-run the command with the same --out to check identical output; changed audits are refused.
-  Example: .venv/bin/python -m gesture.data.audit --out protocols/asl_synthetic_v1
+  Example: .venv/bin/python -m gesture.data.audit --out benchmarks/asl_detection/source_splits

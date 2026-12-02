@@ -1,8 +1,8 @@
 """Verify DTW/encoder continuous detection on the paired synthetic validation example.
 
     .venv/bin/python -m gesture.synthetic_detection \
-        --example runs/asl_detection/archive/validation_pilot/val_5way_s0 --run asl_s0 \
-        --out runs/asl_detection/archive/validation_pilot/example_detection
+        --example runs/asl_detection/validation/example --run asl_s0 \
+        --out runs/asl_detection/validation/evaluations/example
 
 CPU inference by default; no training or held-out test evaluation. The encoder checkpoint
 is selected by the EXISTING smoothed ASL validation classification rule. Both methods use
@@ -490,7 +490,7 @@ def main():
     parser.add_argument("--out",type=Path,required=True)
     parser.add_argument("--run",default="asl_s0")
     parser.add_argument("--step",type=int)
-    parser.add_argument("--source-splits","--protocol",dest="protocol",type=Path,default=ASL_SOURCE_SPLITS,
+    parser.add_argument("--source-splits",dest="protocol",metavar="DIR",type=Path,default=ASL_SOURCE_SPLITS,
                         help="frozen source assignments and audit directory")
     parser.add_argument("--data-dir",type=Path)
     parser.add_argument("--device",choices=("cpu","mps"),default="cpu")

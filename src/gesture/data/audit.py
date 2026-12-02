@@ -394,9 +394,7 @@ def text_report(result: Audit) -> str:
               "  Paths in recordings.csv are relative to that dataset's directory; source='raw'; FPS=30.",
               "  Segment ranges are [start,end); eligibility columns do not exclude evaluation instances.",
               "  Re-run the command with the same --out to check identical output; changed audits are refused.",
-              # Retain the original command in the frozen audit's byte-identical report.
-              # This historical path remains a compatibility link to benchmarks/asl_detection/source_splits.
-              "  Example: .venv/bin/python -m gesture.data.audit --out protocols/asl_synthetic_v1"]
+              "  Example: .venv/bin/python -m gesture.data.audit --out benchmarks/asl_detection/source_splits"]
     return "\n".join(lines) + "\n"
 
 
