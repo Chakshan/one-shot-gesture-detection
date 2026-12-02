@@ -1,0 +1,184 @@
+"""Fixed suite selection, paired source integrity, mixed vocabularies and honest reuse counts."""
+
+import dataclasses
+import json
+
+import numpy as np
+import pytest
+import torch
+
+from test_synthetic import frozen_example,sources
+from gesture.data.audit import audit,write_audit
+from gesture.data.recording import VideoInfo,list_videos,load_recording,save_recording,save_video_index
+from gesture.data.synthetic import ExampleSettings,Sources,build
+from gesture.data.synthetic_suite import choose_pairs,generate_suite,merge_ranges,source_usage
+from gesture.encoder.models import build_model
+from gesture.encoder.models.conv import ConvSettings
+from gesture.encoder.presets import PRESETS
+from gesture.encoder.settings import EncoderSettings
+from gesture.evaluation import EvalSettings,ScoredStream,evaluate
+from gesture.synthetic_detection import evaluate_pooled,select_operating_points,threshold_sweep
+from gesture.synthetic_suite_detection import evaluate_suite,read_suite
+
+
+@pytest.fixture
+def suite_sources(frozen_example,tmp_path):
+    original,dirs=frozen_example
+    pools=json.loads((original/"splits.json").read_text())["asl"]["gestures"]
+    pools["val"]=list(PRESETS["asl_val"][:16])
+    videos=list_videos(dirs["asl"])
+    template=load_recording("A_val1_1","raw",dirs["asl"])
+    for person in range(5):
+        for i,code in enumerate(pools["val"]):
+            if person<2 and i<12:
+                continue
+            # Labels need a sufficiently wide unicode dtype for longer glosses.
+            labels=np.array(["A00",code,"A00"])
+            rec=dataclasses.replace(template,video=f"A_val{person}_{i}",subject=f"A_val{person}",labels=labels)
+            save_recording(rec,"raw",dirs["asl"])
+            videos.append(VideoInfo(rec.video,rec.subject,"val",rec.num_frames))
+    save_video_index(videos,dirs["asl"])
+    protocol=tmp_path/"suite_protocol"
+    result=audit(dirs,validation_subjects=1,pools=pools)
+    assert result.report["ready"]
+    write_audit(result,protocol)
+    return protocol,dirs
+
+
+def test_pair_selection_covers_people_without_model_scores_and_is_order_invariant(suite_sources):
+    protocol,dirs=suite_sources
+    instances=Sources(protocol,dirs).asl_instances()
+    pairs=choose_pairs(instances)
+    assert pairs==choose_pairs(instances[::-1])
+    assert len(pairs)==3
+    assert len({p[k]for p in pairs for k in ("demo_subject","stream_subject")})==5
+    assert len({p["stream_subject"]for p in pairs})==3
+    assert all(p["common_signs"]>=10 and p["demo_subject"]!=p["stream_subject"]for p in pairs)
+
+
+def test_explicit_ten_way_case_keeps_poor_tracking_and_rates(suite_sources):
+    protocol,dirs=suite_sources
+    src=Sources(protocol,dirs)
+    # Stream signer 0 has low tracking in its original twelve signs; no stream filter is allowed.
+    streams,timelines,m=build(src,ExampleSettings(ways=10,seconds=120,distractor_events=4,
+                                                demo_subject="A_val1",stream_subject="A_val0"))
+    assert len(m["demonstrations"])==10
+    assert len(m["replacement_slots"])==4
+    assert streams["control"].num_frames==streams["mixed"].num_frames==3600
+    targets=[r for r in timelines["control"]if r["activity"]=="target"]
+    assert len(targets)==10 and targets[2]["start"]-targets[1]["end"]==9
+    assert any(streams["control"].present[r["start"]:r["end"]].mean()<.7 for r in targets)
+    assert {r["label"]for r in timelines["mixed"]if r["activity"]=="distractor"}.isdisjoint(m["vocabulary"])
+    with pytest.raises(ValueError,match="no requested validation signer pair"):
+        build(src,ExampleSettings(demo_subject="A_val0",stream_subject="A_val1"))
+
+
+def test_suite_is_reproducible_and_has_six_paired_cases(suite_sources,tmp_path):
+    protocol,dirs=suite_sources
+    one,two=tmp_path/"one",tmp_path/"two"
+    a=generate_suite(one,protocol,dirs)
+    b=generate_suite(two,protocol,dirs)
+    assert a==b
+    assert len(a["case_order"])==6
+    assert [a["cases"][k]["ways"]for k in a["case_order"]]==[5,10]*3
+    assert sum(c["seconds_per_condition"]for c in a["cases"].values())==540
+    assert a["source_usage"]["ipn"]["source_minutes_used_in_multiple_cases"]>0
+    assert {p.relative_to(one):p.read_bytes()for p in one.rglob("*")if p.is_file()}=={
+        p.relative_to(two):p.read_bytes()for p in two.rglob("*")if p.is_file()}
+    loaded,cases=read_suite(one,protocol,dirs)
+    assert list(cases)==a["case_order"] and loaded==a
+    # Previously generated suites retain their original filenames and hash field.
+    legacy=json.loads((two/"suite.json").read_text())
+    for spec in legacy["cases"].values():
+        folder=two/spec["path"]
+        (folder/"case_manifest.json").rename(folder/"example.json")
+        (folder/"stream_annotations.csv").rename(folder/"timeline.csv")
+        spec["example_sha256"]=spec.pop("case_manifest_sha256")
+    (two/"suite.json").write_text(json.dumps(legacy))
+    _,legacy_cases=read_suite(two,protocol,dirs)
+    for case_id in cases:
+        assert legacy_cases[case_id]["manifest"]==cases[case_id]["manifest"]
+        assert legacy_cases[case_id]["timeline"]==cases[case_id]["timeline"]
+    with pytest.raises(FileExistsError):
+        generate_suite(one,protocol,dirs)
+    path=one/a["cases"][a["case_order"][0]]["path"]/"case_manifest.json"
+    path.write_text(path.read_text()+"\n")
+    with pytest.raises(ValueError,match="differs from frozen suite"):
+        read_suite(one,protocol,dirs)
+
+
+def test_reuse_counts_collapse_paired_sharing_before_counting_cross_case_overlap():
+    class SourcesStub:
+        rows={('ipn','v'):{'subject':'I','sha256':'hash'}}
+    part=lambda a,b:{"dataset":"ipn","video":"v","kind":"nog","source_start":a,"source_end":b}
+    cases={"one":{"streams":{"control":[part(0,30)],"mixed":[part(0,30)]},"demonstrations":[]},
+           "two":{"streams":{"control":[part(15,45)],"mixed":[part(15,45)]},"demonstrations":[]}}
+    rows,summary=source_usage(cases,SourcesStub())
+    row=rows[0]
+    assert row["exposed_frames_including_pair_sharing"]==120
+    assert row["case_union_frames"]==60 and row["unique_source_frames"]==45
+    assert row["source_frames_in_multiple_cases"]==15 and row["extra_frame_uses_across_cases"]==15
+    assert merge_ranges([[5,10],[0,7],[15,20]])==[[0,10],[15,20]]
+
+
+def test_mixed_vocabulary_pooling_preserves_shared_rules_and_weights_by_events():
+    def stream(ways,seconds):
+        settings=EvalSettings(gestures=tuple(f"g{i}"for i in range(ways)))
+        ends=np.arange(2,seconds*30+1,2)
+        distances=np.ones((len(ends),ways))
+        distances[10:13,0]=.1
+        instances=np.array([[i,15+i*20,30+i*20]for i in range(ways)])
+        return ScoredStream(str(ways),"d",settings.gestures,ends,distances,instances,np.ones(len(ends)),seconds*30,settings)
+    small,large=stream(5,60),stream(10,120)
+    result=evaluate_pooled([small,large],.5)
+    assert result.true_positives==2 and result.misses==13 and result.minutes==3
+    assert result.recall==pytest.approx(2/15)
+    with pytest.raises(ValueError,match="except their registered vocabularies"):
+        evaluate_pooled([small,dataclasses.replace(large,settings=dataclasses.replace(large.settings,grace_s=.2))],.5)
+    points=select_operating_points(threshold_sweep([small,large]),(0.,1.))
+    assert set(points)=={"max_f1","budget_0","budget_1"}
+
+
+def test_suite_evaluation_uses_one_threshold_and_cache_without_new_inference(suite_sources,tmp_path,monkeypatch):
+    protocol,dirs=suite_sources
+    suite=tmp_path/"suite"
+    generate_suite(suite,protocol,dirs)
+    settings=EncoderSettings(train_gestures=tuple(json.loads((protocol/"splits.json").read_text())["asl"]["gestures"]["train"]),
+                             model=ConvSettings(width=8,embedding_dim=8,dilations=(1,)))
+    model=build_model(settings.model)
+    run=tmp_path/"run";run.mkdir()
+    torch.save({"model":model.state_dict(),"model_type":"ConvSettings","settings":dataclasses.asdict(settings),"step":0},run/"step_00000.pt")
+    # Known deterministic scores exercise the full six-case aggregation without expensive inference.
+    def score_fixture(detector,recs,demos,settings):
+        detector.register(demos)
+        out=[]
+        for condition,rec in recs.items():
+            ends=np.arange(2,rec.num_frames+1,2)
+            distances=np.full((len(ends),len(demos)),2.)
+            instances=np.array([(settings.gestures.index(str(c)),int(a),int(b))for c,(a,b)in zip(rec.labels,rec.bounds)if c in demos])
+            for k,a,b in instances:
+                indices=np.flatnonzero((ends-1>=a)&(ends-1<b))[:3]
+                distances[indices,k]=.1
+            out.append(ScoredStream(condition,"d",settings.gestures,ends,distances,instances,np.ones(len(ends)),rec.num_frames,settings))
+        return out
+    import gesture.synthetic_suite_detection as mod
+    monkeypatch.setattr(mod,"score_pair",score_fixture)
+    first=tmp_path/"results"
+    result=evaluate_suite(suite,first,run,protocol,dirs,step=0,budgets=(0.,))
+    for policies in result.values():
+        for policy,point in policies.items():
+            assert len(point["cases"])==6
+            pooled=next(r for r in point["aggregates"]if r["group"]=="all"and r["condition"]=="pooled")
+            assert pooled["true_positives"]==90 and pooled["misses"]==0 and pooled["minutes"]==18
+    import csv
+    with (first/"operating_points.csv").open()as f:
+        rows=list(csv.DictReader(f))
+    for method in ("dtw","encoder"):
+        for policy in ("max_f1","budget_0"):
+            assert len({r["threshold"]for r in rows if r["method"]==method and r["policy"]==policy})==1
+    monkeypatch.setattr(mod,"score_pair",lambda *a,**k:pytest.fail("cache reran inference"))
+    assert evaluate_suite(suite,tmp_path/"cached",run,protocol,dirs,step=0,budgets=(0.,),scores_from=first)==result
+    (first/"scores_dtw.npz").write_bytes(b"corrupt")
+    with pytest.raises(ValueError,match="score file differs"):
+        evaluate_suite(suite,tmp_path/"bad",run,protocol,dirs,step=0,budgets=(0.,),scores_from=first)
+    assert not (tmp_path/"bad").exists()
