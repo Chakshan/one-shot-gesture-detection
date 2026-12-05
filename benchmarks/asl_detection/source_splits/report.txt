@@ -1,0 +1,81 @@
+Synthetic ASL benchmark: source audit
+
+Integrity checks passed: True
+5-/10-sign cross-person tasks with distractors feasible: True
+Ready for stream-generator implementation: True
+
+All indexed recordings were read. No source data was modified.
+ASL stream instances are retained even when training-query eligibility fails.
+
+TRAIN
+  ASL: 40 signers; 18504 indexed / 18504 valid / 16151 assigned clips; 2353 outside this split's sign pool.
+  Assigned ASL duration: 707.94 min; sign segments: 323.14 min.
+  802 configured signs; 15281 eligible demonstrations; 14874 training-query-eligible instances.
+  Signs missing source clips: []
+  Signs without a usable cross-person demonstration: []
+  Same-person ordered pairs from distinct recordings: 2491
+  5-sign tasks plus distractors: 1149 ordered signer pairs.
+  10-sign tasks plus distractors: 1093 ordered signer pairs.
+  IPN: 30 subjects; 120 NOG source videos; 1613 NOG segments; 91.94 NOG min; 47.1% hand presence.
+  0.5s NOG windows: 65050 training-rule / 50467 self-contained eligible end positions.
+  1.0s NOG windows: 50467 training-rule / 50467 self-contained eligible end positions.
+  2.0s NOG windows: 38370 training-rule / 38370 self-contained eligible end positions.
+  3.0s NOG windows: 31572 training-rule / 31572 self-contained eligible end positions.
+
+VAL
+  ASL: 5 signers; 3449 indexed / 3449 valid / 186 assigned clips; 3263 outside this split's sign pool.
+  Assigned ASL duration: 8.80 min; sign segments: 3.95 min.
+  50 configured signs; 172 eligible demonstrations; 177 training-query-eligible instances.
+  Signs missing source clips: []
+  Signs without a usable cross-person demonstration: []
+  Same-person ordered pairs from distinct recordings: 26
+  5-sign tasks plus distractors: 18 ordered signer pairs.
+  10-sign tasks plus distractors: 16 ordered signer pairs.
+  IPN: 7 subjects; 28 NOG source videos; 287 NOG segments; 17.86 NOG min; 57.5% hand presence.
+  0.5s NOG windows: 15660 training-rule / 13131 self-contained eligible end positions.
+  1.0s NOG windows: 13131 training-rule / 13131 self-contained eligible end positions.
+  2.0s NOG windows: 10207 training-rule / 10207 self-contained eligible end positions.
+  3.0s NOG windows: 8262 training-rule / 8262 self-contained eligible end positions.
+
+TEST
+  ASL: 6 signers; 6034 indexed / 6034 valid / 333 assigned clips; 5701 outside this split's sign pool.
+  Assigned ASL duration: 15.27 min; sign segments: 7.97 min.
+  50 configured signs; 307 eligible demonstrations; 314 training-query-eligible instances.
+  Signs missing source clips: []
+  Signs without a usable cross-person demonstration: []
+  Same-person ordered pairs from distinct recordings: 68
+  5-sign tasks plus distractors: 30 ordered signer pairs.
+  10-sign tasks plus distractors: 30 ordered signer pairs.
+  IPN: 13 subjects; 52 NOG source videos; 692 NOG segments; 36.18 NOG min; 64.0% hand presence.
+  0.5s NOG windows: 34534 training-rule / 27472 self-contained eligible end positions.
+  1.0s NOG windows: 27472 training-rule / 27472 self-contained eligible end positions.
+  2.0s NOG windows: 19180 training-rule / 19180 self-contained eligible end positions.
+  3.0s NOG windows: 15319 training-rule / 15319 self-contained eligible end positions.
+
+Existing checkpoint background exposure
+  asl_s0: 0 validation subjects overlap; no background-loss exposure to validation subjects indicated.
+  asl_bg0.1_s0: 7 validation subjects overlap; pipeline development only; retrain with frozen background split.
+  asl_bg0.3_s0: 7 validation subjects overlap; pipeline development only; retrain with frozen background split.
+  asl_bg1_s0: 7 validation subjects overlap; pipeline development only; retrain with frozen background split.
+
+Limitations
+  Tracking presence does not verify hand identity or landmark accuracy.
+  No ASL stream instances are removed for low tracking presence; eligibility flags are diagnostics.
+  ASL sign boundaries follow first/last detected hand, not manually annotated action timing.
+  NOG durations count source footage once; candidate windows overlap and are not independent.
+  Presence eligibility must be recomputed after concatenation; source boundaries have different history.
+  Byte hashes detect identical files, not visually duplicated performances with different encodings.
+  This freezes benchmark inputs; existing trainers do not yet consume this manifest.
+
+Errors
+[]
+
+Output guide
+  splits.json: frozen subjects, ASL sign pools, assigned recordings and allowed NOG ranges.
+  recordings.csv: every indexed source file, its hash, assignment/exclusion and validation status.
+  segments.csv: assigned sign/NOG segments, exact source frame ranges and presence diagnostics.
+  audit.json: detailed coverage, signer-pair vocabularies, counts, errors and rule fingerprints.
+  Paths in recordings.csv are relative to that dataset's directory; source='raw'; FPS=30.
+  Segment ranges are [start,end); eligibility columns do not exclude evaluation instances.
+  Re-run the command with the same --out to check identical output; changed audits are refused.
+  Example: .venv/bin/python -m gesture.data.audit --out benchmarks/asl_detection/source_splits

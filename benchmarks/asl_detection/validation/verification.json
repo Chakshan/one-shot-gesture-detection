@@ -1,0 +1,32 @@
+{
+  "cases_verified_against_frozen_source_data": 24,
+  "distractor_replacements_verified": 72,
+  "generated_files_identical_on_reproduction": 376,
+  "limits": [
+    "Source performances are reused across cases and paired streams.",
+    "This verifies stream construction and context isolation, not a TCN detection adapter or model performance.",
+    "No model inference, training, threshold selection, or test-set evaluation was performed."
+  ],
+  "original_six_case_suite_still_loads": true,
+  "paired_streams": 48,
+  "post_target_grace_seconds_checked": 0.5,
+  "suite_sha256": "87720bc2b0009c04ac02a4eef6529d1d929b42048807be78a5085069811e5e04",
+  "target_contexts_identical_across_conditions": 180,
+  "target_history_seconds_checked": 5,
+  "tests": {
+    "command": ".venv/bin/python -m pytest -q",
+    "passed": 242
+  },
+  "visual_review": {
+    "cases": [
+      "case_03_5way",
+      "case_08_5way",
+      "case_04_10way"
+    ],
+    "method": "six paired landmark snapshots per case: background, first three targets, first distractor, and one second after its labeled end",
+    "notes": [
+      "Shared target snapshots agree; mixed replacements differ as intended.",
+      "Original tracking gaps and idle context remain visible, including during background and distractor context."
+    ]
+  }
+}

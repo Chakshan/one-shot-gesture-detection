@@ -1,0 +1,58 @@
+{
+  "architectures": [
+    "conv",
+    "dual_shape"
+  ],
+  "background_weights": [
+    0.0,
+    0.1,
+    0.3,
+    1.0
+  ],
+  "budget_interpretation": "validation FP/total-minute ceilings; actual test rates may exceed them",
+  "checkpoint_selection": "highest smoothed ASL validation 20-way classification accuracy; window 3; earliest tie",
+  "deferred": [
+    "TCN",
+    "additional training seeds"
+  ],
+  "dual_shape_training_plan_sha256": "a72bde406f6d3f50cfea1e21ff9f7641bcdf5fe0f72ceb0419d51b61931c2517",
+  "later_seed_selection_rule": "per architecture: baseline plus best validation recall under 0.5 FP/min; ties fewer FP then lower background weight",
+  "negative_policy": "nog",
+  "negative_windows": 10,
+  "operating_points": [
+    "budget_0.1",
+    "budget_0.5",
+    "budget_1",
+    "max_f1"
+  ],
+  "primary_operating_point": "budget_0.5",
+  "purpose": "Initial held-out ASL detection comparison, declared before test scoring",
+  "source_splits_sha256": "c82a0f970344e87de550d62af2472a019b5cf4fcb53cfeb2d7c55a2dd82d6a37",
+  "test_generation": {
+    "adjacent_gap_s": 0.3,
+    "cases": 24,
+    "layout": "expanded",
+    "replacement_margin_s": 5,
+    "seconds_per_way": 12,
+    "seed": 1000,
+    "selection": "balanced directed signer pairs and coverage-based source selection; no model scores",
+    "ways": [
+      5,
+      10
+    ]
+  },
+  "test_suite_sha256": "27e6474c99b2ea497ae22283cc2edad7804ae848ea0bdea896ea78d916718aa2",
+  "test_use": "report every planned configuration; use validation, not test results, for later configuration choices",
+  "threshold_selection": "one threshold per model/policy fitted across the complete validation suite; apply unchanged on test",
+  "training_seeds": [
+    0
+  ],
+  "training_steps": 30000,
+  "validated_score_behavior_sha256": {
+    "evaluate_pooled": "e7abacad96165c86e7ff2499bed75207a8bc14a2aa7c7876fdae19e67e18f879",
+    "event_details": "4c7fd4f4a8f5d6a3c5f7715717ccb848bb74030368061fe8aec14f93d9ca46b4",
+    "metrics": "8a109f05c77e9c58bc5dbd841d922a3381c7b6ee0b83217807eebb7c7ef2f497",
+    "score_pair": "b019edd383d33d80e2a048593aa6dd38e7feae6fea4116e28ac7ca29d30b0a2d"
+  },
+  "validation_suite_sha256": "87720bc2b0009c04ac02a4eef6529d1d929b42048807be78a5085069811e5e04"
+}

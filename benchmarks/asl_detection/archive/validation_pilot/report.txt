@@ -1,0 +1,24 @@
+Synthetic ASL validation suite
+
+Cases: 6; generated streams: 12
+Duration: 9.0 minutes per condition; 18.0 evaluated minutes including paired sharing.
+No training/test sources. All assigned stream performances retain original tracking gaps.
+One 0.3s adjacent-target gap per case; other targets are sparse. No model scores used for selection.
+
+pair_1_5way: A_P21 -> A_P26; 5 signs; 60s per condition; 2 distractors in mixed; seed 0.
+pair_1_10way: A_P21 -> A_P26; 10 signs; 120s per condition; 4 distractors in mixed; seed 1.
+pair_2_5way: A_P12 -> A_P21; 5 signs; 60s per condition; 2 distractors in mixed; seed 2.
+pair_2_10way: A_P12 -> A_P21; 10 signs; 120s per condition; 4 distractors in mixed; seed 3.
+pair_3_5way: A_P5 -> A_P39; 5 signs; 60s per condition; 2 distractors in mixed; seed 4.
+pair_3_10way: A_P5 -> A_P39; 10 signs; 120s per condition; 4 distractors in mixed; seed 5.
+
+Unique source usage (includes saved demonstrations; paired footage collapsed)
+  asl: 86 source recordings; 3.76 unique min; 0.88 source min appear in multiple cases; 0.88 extra min of cross-case reuse.
+  ipn: 24 source recordings; 4.86 unique min; 1.87 source min appear in multiple cases; 2.11 extra min of cross-case reuse.
+
+Per-case unions collapse control/mixed sharing. Demonstration clips count once per case, including saved context.
+Generated minutes and repeated performances are not independent samples. No confidence intervals are claimed.
+
+Files: suite.json (frozen case identities/hashes), source_usage.csv (exact reuse counts),
+cases/<case>/case_manifest.json, stream_annotations.csv, processed/, demos/ and preview.html.
+Evaluation comes next; generation does not select any model or threshold.

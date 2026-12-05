@@ -1,0 +1,174 @@
+{
+  "description": "Classification presentation only. Task definitions and checkpoint selection are fixed separately.",
+  "column_sets": {
+    "main": [
+      {
+        "key": "architecture",
+        "label": "Architecture",
+        "format": "text"
+      },
+      {
+        "key": "background_weight",
+        "label": "BG weight",
+        "format": "number",
+        "decimals": 1
+      },
+      {
+        "key": "n",
+        "label": "Seeds",
+        "format": "text"
+      },
+      {
+        "key": "accuracy_5way",
+        "label": "5-way accuracy (%)",
+        "format": "percent",
+        "decimals": 1
+      },
+      {
+        "key": "accuracy_10way",
+        "label": "10-way accuracy (%)",
+        "format": "percent",
+        "decimals": 1
+      },
+      {
+        "key": "accuracy_20way",
+        "label": "20-way accuracy (%)",
+        "format": "percent",
+        "decimals": 1
+      }
+    ],
+    "individual": [
+      {
+        "key": "architecture",
+        "label": "Architecture",
+        "format": "text"
+      },
+      {
+        "key": "background_weight",
+        "label": "BG weight",
+        "format": "number",
+        "decimals": 1
+      },
+      {
+        "key": "negative_policy",
+        "label": "Training negatives",
+        "format": "text"
+      },
+      {
+        "key": "seed",
+        "label": "Seed",
+        "format": "number",
+        "decimals": 0
+      },
+      {
+        "key": "accuracy_5way",
+        "label": "5-way accuracy (%)",
+        "format": "percent",
+        "decimals": 1
+      },
+      {
+        "key": "accuracy_10way",
+        "label": "10-way accuracy (%)",
+        "format": "percent",
+        "decimals": 1
+      },
+      {
+        "key": "accuracy_20way",
+        "label": "20-way accuracy (%)",
+        "format": "percent",
+        "decimals": 1
+      }
+    ]
+  },
+  "labels": {
+    "architecture": {
+      "conv": "Conv",
+      "dual_shape": "Dual-shape",
+      "dtw": "DTW"
+    },
+    "negative_policy": {
+      "nog": "NOG",
+      "mixed": "NOG + other ASL",
+      "none": "—"
+    },
+    "configuration": {
+      "conv_bg0": "Conv · BG 0",
+      "conv_bg1": "Conv · BG 1",
+      "dual_shape_bg0": "Dual-shape · BG 0",
+      "dual_shape_bg0.3": "Dual-shape · BG 0.3",
+      "dtw": "DTW"
+    }
+  },
+  "tables": [
+    {
+      "name": "main_test",
+      "title": "Main classification results — test only",
+      "filters": {
+        "cohort": "main"
+      },
+      "columns": "main"
+    },
+    {
+      "name": "all_models",
+      "title": "Every completed checkpoint — individual training seeds",
+      "filters": {},
+      "columns": "individual",
+      "per_model": true
+    }
+  ],
+  "style": {
+    "font_size": 10,
+    "dpi": 180,
+    "figure_size": [
+      14,
+      5.2
+    ],
+    "formats": [
+      "png",
+      "pdf",
+      "svg"
+    ],
+    "colors": {
+      "conv_bg0": "#4477aa",
+      "conv_bg1": "#66aadd",
+      "dual_shape_bg0": "#cc6677",
+      "dual_shape_bg0.3": "#aa3377",
+      "dtw": "#228833"
+    }
+  },
+  "weight_grid": {
+    "enabled": true,
+    "series": [
+      {
+        "label": "Conv · NOG",
+        "filters": {
+          "architecture": "conv",
+          "negative_policy": "nog"
+        },
+        "color": "#4477aa",
+        "marker": "o",
+        "linestyle": "-"
+      },
+      {
+        "label": "Dual-shape · NOG",
+        "filters": {
+          "architecture": "dual_shape",
+          "negative_policy": "nog"
+        },
+        "color": "#aa3377",
+        "marker": "s",
+        "linestyle": "-"
+      },
+      {
+        "label": "Conv · NOG + other ASL",
+        "filters": {
+          "architecture": "conv",
+          "negative_policy": "mixed"
+        },
+        "color": "#ee7733",
+        "marker": "^",
+        "linestyle": "--"
+      }
+    ]
+  }
+}

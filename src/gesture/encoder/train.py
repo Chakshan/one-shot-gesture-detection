@@ -28,6 +28,7 @@ import argparse
 import csv
 import dataclasses
 import json
+import math
 import subprocess
 import sys
 import time
@@ -152,15 +153,25 @@ def git_state() -> dict:
 
 
 def train(settings: EncoderSettings, ts: TrainSettings, run_dir: Path, source: Source = "raw",
-          data_dirs: Mapping[str, Path] | None = None, device: torch.device | None = None) -> torch.nn.Module:
+          data_dirs: Mapping[str, Path] | None = None, device: torch.device | None = None,
+          sampler_factory=None, run_metadata: dict | None = None) -> torch.nn.Module:
     """Train, validate and checkpoint into ``run_dir`` (must not exist). Returns the final model.
-    ``data_dirs`` overrides dataset folders (`gesture.data.datasets.dataset_dir`)."""
+
+    ``data_dirs`` overrides dataset folders (`gesture.data.datasets.dataset_dir`).
+    ``sampler_factory``, when supplied, receives ``(pool, training, settings, seed)``
+    and returns an object with ``sample()``. Controlled experiments use this hook to
+    enforce frozen source membership and choose negatives; other callers use MixedSampler.
+    ``run_metadata`` adds experiment details to settings.json and every checkpoint.
+    Progress is recorded after each successfully saved checkpoint in progress.json.
+    """
     device = device or default_device()
     run_dir.mkdir(parents=True)
     logged = logged_sets(settings, data_dirs)
     config = {"settings": dataclasses.asdict(settings), "model_type": type(settings.model).__name__,
               "train_settings": dataclasses.asdict(ts), "logged_sets": [s.name for s in logged],
               "git": git_state()}
+    if run_metadata is not None:
+        config["experiment"] = run_metadata
     if config["git"]["dirty"]:
         print("warning: uncommitted changes to tracked files; settings.json records the commit as dirty")
     (run_dir / "settings.json").write_text(json.dumps(config, indent=2))
@@ -171,7 +182,13 @@ def train(settings: EncoderSettings, ts: TrainSettings, run_dir: Path, source: S
     split.check(settings, logged, pool)
     training = split.training(pool)
     print("training recordings: " + ", ".join(f"{name} {len(recs)}" for name, recs in training.items()))
-    sampler = MixedSampler(training, settings, ts.seed, pool.background())
+    if sampler_factory is None:
+        sampler = MixedSampler(training, settings, ts.seed, pool.background())
+    else:
+        sampler = sampler_factory(pool, training, settings, ts.seed)
+    if getattr(sampler, "provenance", None):
+        config["sampler"] = sampler.provenance
+        (run_dir / "settings.json").write_text(json.dumps(config, indent=2))
     batches = {s.name.replace("/", "_"): to_tensors(s.sample_episodes(pool, settings, ts.validation_episodes), device)
                for s in logged}
 
@@ -191,10 +208,23 @@ def train(settings: EncoderSettings, ts: TrainSettings, run_dir: Path, source: S
         row = {"step": step, "train_proto": train_means[0], "train_bg": train_means[1],
                **{f"{p}_{k}": v for p, batch in batches.items() for k, v in validate(model, batch, ts).items()},
                "seconds": time.time() - start}
+        # Step zero has no training batches yet, so its train_* means are intentionally NaN.
+        validation_values = [v for k, v in row.items() if k not in ("train_proto", "train_bg")]
+        if any(not math.isfinite(v) for v in validation_values):
+            raise FloatingPointError("nonfinite validation score")
         with open(run_dir / "metrics.csv", "a", newline="") as f:
             csv.DictWriter(f, fields).writerow(row)
         print("  ".join(f"{k} {v:.4g}" if isinstance(v, float) else f"{k} {v}" for k, v in row.items()))
-        torch.save({**config, "step": step, "model": model.state_dict()}, run_dir / f"step_{step:05d}.pt")
+        # Publish complete files so a status reader never sees a half-written checkpoint.
+        path = run_dir / f"step_{step:05d}.pt"
+        temporary = path.with_suffix(".tmp")
+        torch.save({**config, "step": step, "model": model.state_dict()}, temporary)
+        temporary.replace(path)
+        progress = {"step": step, "total_steps": ts.steps, "seconds": row["seconds"],
+                    "device": str(device), "validation_accuracy": row.get("val_asl_20way_accuracy")}
+        temp_progress = run_dir / "progress.tmp"
+        temp_progress.write_text(json.dumps(progress, indent=2))
+        temp_progress.replace(run_dir / "progress.json")
         sums, count = np.zeros(2), 0
 
     checkpoint(0)
@@ -204,8 +234,13 @@ def train(settings: EncoderSettings, ts: TrainSettings, run_dir: Path, source: S
         proto = prototype_loss(support, query, ts.temperature)
         bg = background_loss(support, background, ts.margin)
         loss = proto + ts.background_weight * bg
+        if not torch.isfinite(loss).item():
+            raise FloatingPointError(f"nonfinite training loss at step {step}")
         optimizer.zero_grad()
         loss.backward()
+        if step == 1 and any(p.grad is not None and not torch.isfinite(p.grad).all().item()
+                             for p in model.parameters()):
+            raise FloatingPointError("nonfinite first-step gradients")
         optimizer.step()
         schedule.step()
         sums += [proto.item(), bg.item()]

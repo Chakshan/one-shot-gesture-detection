@@ -1,0 +1,59 @@
+Synthetic ASL validation suite
+
+Cases: 24; generated streams: 48
+Duration: 36.0 minutes per condition; 72.0 evaluated minutes including paired sharing.
+No training/test sources. All assigned stream performances retain original tracking gaps.
+One 0.3s adjacent-target gap per case; other targets are sparse. No model scores used for selection.
+Replacement buffers: 5s before/after each distractor, measured to target clip edges.
+
+case_01_5way: A_P12 -> A_P21; 5 signs; 60s per condition; 2 distractors in mixed; seed 0.
+case_01_10way: A_P12 -> A_P21; 10 signs; 120s per condition; 4 distractors in mixed; seed 1.
+case_02_5way: A_P12 -> A_P39; 5 signs; 60s per condition; 2 distractors in mixed; seed 2.
+case_02_10way: A_P12 -> A_P26; 10 signs; 120s per condition; 4 distractors in mixed; seed 3.
+case_03_5way: A_P21 -> A_P12; 5 signs; 60s per condition; 2 distractors in mixed; seed 4.
+case_03_10way: A_P12 -> A_P39; 10 signs; 120s per condition; 4 distractors in mixed; seed 5.
+case_04_5way: A_P21 -> A_P26; 5 signs; 60s per condition; 2 distractors in mixed; seed 6.
+case_04_10way: A_P21 -> A_P26; 10 signs; 120s per condition; 4 distractors in mixed; seed 7.
+case_05_5way: A_P21 -> A_P39; 5 signs; 60s per condition; 2 distractors in mixed; seed 8.
+case_05_10way: A_P21 -> A_P39; 10 signs; 120s per condition; 4 distractors in mixed; seed 9.
+case_06_5way: A_P26 -> A_P12; 5 signs; 60s per condition; 2 distractors in mixed; seed 10.
+case_06_10way: A_P26 -> A_P21; 10 signs; 120s per condition; 4 distractors in mixed; seed 11.
+case_07_5way: A_P26 -> A_P21; 5 signs; 60s per condition; 2 distractors in mixed; seed 12.
+case_07_10way: A_P26 -> A_P39; 10 signs; 120s per condition; 4 distractors in mixed; seed 13.
+case_08_5way: A_P26 -> A_P5; 5 signs; 60s per condition; 2 distractors in mixed; seed 14.
+case_08_10way: A_P39 -> A_P21; 10 signs; 120s per condition; 4 distractors in mixed; seed 15.
+case_09_5way: A_P39 -> A_P26; 5 signs; 60s per condition; 2 distractors in mixed; seed 16.
+case_09_10way: A_P39 -> A_P26; 10 signs; 120s per condition; 4 distractors in mixed; seed 17.
+case_10_5way: A_P39 -> A_P5; 5 signs; 60s per condition; 2 distractors in mixed; seed 18.
+case_10_10way: A_P5 -> A_P21; 10 signs; 120s per condition; 4 distractors in mixed; seed 19.
+case_11_5way: A_P5 -> A_P21; 5 signs; 60s per condition; 2 distractors in mixed; seed 20.
+case_11_10way: A_P5 -> A_P26; 10 signs; 120s per condition; 4 distractors in mixed; seed 21.
+case_12_5way: A_P5 -> A_P39; 5 signs; 60s per condition; 2 distractors in mixed; seed 22.
+case_12_10way: A_P5 -> A_P39; 10 signs; 120s per condition; 4 distractors in mixed; seed 23.
+
+ASL coverage (paired target performances counted once)
+Available: 186 clips; 50 signs; 5 people.
+  all: 24 cases; 180 target events per condition; 50 distinct target signs; 145 distinct target recordings.
+    Stream cases: {'A_P12': 2, 'A_P21': 7, 'A_P26': 6, 'A_P39': 7, 'A_P5': 2}
+    Demo cases: {'A_P12': 5, 'A_P21': 5, 'A_P26': 5, 'A_P39': 4, 'A_P5': 5}
+    Target performances below the demo-presence threshold (retained): 13
+  5way: 12 cases; 60 target events per condition; 37 distinct target signs; 58 distinct target recordings.
+    Stream cases: {'A_P12': 2, 'A_P21': 3, 'A_P26': 2, 'A_P39': 3, 'A_P5': 2}
+    Demo cases: {'A_P12': 2, 'A_P21': 3, 'A_P26': 3, 'A_P39': 2, 'A_P5': 2}
+    Target performances below the demo-presence threshold (retained): 4
+  10way: 12 cases; 120 target events per condition; 50 distinct target signs; 107 distinct target recordings.
+    Stream cases: {'A_P21': 4, 'A_P26': 4, 'A_P39': 4}
+    Demo cases: {'A_P12': 3, 'A_P21': 2, 'A_P26': 2, 'A_P39': 2, 'A_P5': 3}
+    Target performances below the demo-presence threshold (retained): 9
+  Validation signs not used as targets: []
+
+Unique source usage (includes saved demonstrations; paired footage collapsed)
+  asl: 178 source recordings; 8.25 unique min; 5.94 source min appear in multiple cases; 10.81 extra min of cross-case reuse.
+  ipn: 26 source recordings; 8.59 unique min; 6.84 source min appear in multiple cases; 19.40 extra min of cross-case reuse.
+
+Per-case unions collapse control/mixed sharing. Demonstration clips count once per case, including saved context.
+Generated minutes and repeated performances are not independent samples. No confidence intervals are claimed.
+
+Files: suite.json (frozen case identities/hashes), source_usage.csv (exact reuse counts),
+cases/<case>/case_manifest.json, stream_annotations.csv, processed/, demos/ and preview.html.
+Evaluation comes next; generation does not select any model or threshold.

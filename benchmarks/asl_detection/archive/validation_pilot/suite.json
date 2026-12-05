@@ -1,0 +1,182 @@
+{
+  "case_order": [
+    "pair_1_5way",
+    "pair_1_10way",
+    "pair_2_5way",
+    "pair_2_10way",
+    "pair_3_5way",
+    "pair_3_10way"
+  ],
+  "cases": {
+    "pair_1_10way": {
+      "case_manifest_sha256": "af0540a4a5eb19e8b6e8e8dbd28d9f64b5d85e624fa40a86e095d5feb0725eff",
+      "demo_subject": "A_P21",
+      "distractor_events": 4,
+      "path": "cases/pair_1_10way",
+      "seconds_per_condition": 120.0,
+      "seed": 1,
+      "stream_subject": "A_P26",
+      "vocabulary": [
+        "A_APPLE",
+        "A_COCAINE",
+        "A_FACE",
+        "A_GUN3",
+        "A_IRON3",
+        "A_JAWDROP",
+        "A_ORAL",
+        "A_SCARF4",
+        "A_SOON2",
+        "A_THIEF1"
+      ],
+      "ways": 10
+    },
+    "pair_1_5way": {
+      "case_manifest_sha256": "e0e37efa581d58727721c16af4732e434a69cfe621e0399feaa2aa856eae8b02",
+      "demo_subject": "A_P21",
+      "distractor_events": 2,
+      "path": "cases/pair_1_5way",
+      "seconds_per_condition": 60.0,
+      "seed": 0,
+      "stream_subject": "A_P26",
+      "vocabulary": [
+        "A_GLASS1",
+        "A_GUN3",
+        "A_LONGTIME",
+        "A_NORTH",
+        "A_SEVERAL"
+      ],
+      "ways": 5
+    },
+    "pair_2_10way": {
+      "case_manifest_sha256": "f4642c098c6169658733dd5daf87c3d44351f9628cd5b07cb64e622e9d1a9a50",
+      "demo_subject": "A_P12",
+      "distractor_events": 4,
+      "path": "cases/pair_2_10way",
+      "seconds_per_condition": 120.0,
+      "seed": 3,
+      "stream_subject": "A_P21",
+      "vocabulary": [
+        "A_DREAM",
+        "A_GULLIBLE",
+        "A_HEARING",
+        "A_LIE",
+        "A_LUNCH1",
+        "A_NAPKIN",
+        "A_NEUTRAL",
+        "A_NORTH",
+        "A_RESTAURANT",
+        "A_UPSET1"
+      ],
+      "ways": 10
+    },
+    "pair_2_5way": {
+      "case_manifest_sha256": "ff708e8db1d2210ba5f1f74fc47c6fca0dc65b09a5f6dd24b5235000225268bb",
+      "demo_subject": "A_P12",
+      "distractor_events": 2,
+      "path": "cases/pair_2_5way",
+      "seconds_per_condition": 60.0,
+      "seed": 2,
+      "stream_subject": "A_P21",
+      "vocabulary": [
+        "A_GULLIBLE",
+        "A_HEARING",
+        "A_HONK",
+        "A_LIE",
+        "A_NAPKIN"
+      ],
+      "ways": 5
+    },
+    "pair_3_10way": {
+      "case_manifest_sha256": "98e0a0fcd9b07b4507c360d996e34dfe3ca342eed72b470f6e8a9aec59fa5c50",
+      "demo_subject": "A_P5",
+      "distractor_events": 4,
+      "path": "cases/pair_3_10way",
+      "seconds_per_condition": 120.0,
+      "seed": 5,
+      "stream_subject": "A_P39",
+      "vocabulary": [
+        "A_APPLE",
+        "A_EAT1",
+        "A_EMPEROR",
+        "A_ITCH",
+        "A_LONGTIME",
+        "A_LUNCH1",
+        "A_NOTCARE",
+        "A_RESENT",
+        "A_SEVERAL",
+        "A_TREE"
+      ],
+      "ways": 10
+    },
+    "pair_3_5way": {
+      "case_manifest_sha256": "0f466a1af2b803824774c1bae81fe63abae3f9b850d54c888daec112a7fa4db9",
+      "demo_subject": "A_P5",
+      "distractor_events": 2,
+      "path": "cases/pair_3_5way",
+      "seconds_per_condition": 60.0,
+      "seed": 4,
+      "stream_subject": "A_P39",
+      "vocabulary": [
+        "A_LUNCH1",
+        "A_NOTCARE",
+        "A_RESENT",
+        "A_SEVERAL",
+        "A_TREE"
+      ],
+      "ways": 5
+    }
+  },
+  "code_sha256": "162a24eedeec3c0d074d357709d12014f9cc60c4e628348bca184ebd7dcecf02",
+  "conditions": [
+    "control",
+    "mixed"
+  ],
+  "pair_selection_rule": "maximize participant coverage, then distinct stream people, distinct demo people, common signs; lexicographic ties",
+  "pairs": [
+    {
+      "common_signs": 49,
+      "demo_subject": "A_P21",
+      "stream_subject": "A_P26"
+    },
+    {
+      "common_signs": 12,
+      "demo_subject": "A_P12",
+      "stream_subject": "A_P21"
+    },
+    {
+      "common_signs": 11,
+      "demo_subject": "A_P5",
+      "stream_subject": "A_P39"
+    }
+  ],
+  "protocol_sha256": {
+    "recordings.csv": "2d159b373faa77fb2756594b6d158d30fe658f5a412a4a9d890e78372c1bd066",
+    "splits.json": "c82a0f970344e87de550d62af2472a019b5cf4fcb53cfeb2d7c55a2dd82d6a37"
+  },
+  "purpose": "small fixed validation suite; no held-out performance claims",
+  "rules": {
+    "adjacent_gap_s": 0.3,
+    "background_crop_min_presence": 0.5,
+    "background_reuse": "forbidden within a stream; measured across cases",
+    "distractors_per_minute": 2,
+    "seconds_per_target": 12,
+    "stream_tracking_filter": "none"
+  },
+  "schema_version": 1,
+  "seed": 0,
+  "source_usage": {
+    "asl": {
+      "extra_frame_use_minutes_across_cases": 0.8827777777777778,
+      "source_minutes_used_in_multiple_cases": 0.8827777777777778,
+      "unique_recordings": 86,
+      "unique_source_minutes": 3.76
+    },
+    "counting_note": "Per-case unions collapse control/mixed sharing. Demonstration clips count once per case, including saved context.",
+    "ipn": {
+      "extra_frame_use_minutes_across_cases": 2.1133333333333333,
+      "source_minutes_used_in_multiple_cases": 1.8666666666666667,
+      "unique_recordings": 24,
+      "unique_source_minutes": 4.855
+    }
+  }
+}

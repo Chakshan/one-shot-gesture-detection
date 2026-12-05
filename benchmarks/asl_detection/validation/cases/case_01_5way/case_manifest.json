@@ -1,0 +1,549 @@
+{
+  "adjacent_target_indices": [
+    1,
+    2
+  ],
+  "code_sha256": "4be6538d4c559c15ee149182d512e82aa68023c367e0917c7e6bdd05db61c274",
+  "demo_subject": "A_P12",
+  "demonstrations": [
+    {
+      "end": 34,
+      "label": "A_HEARING",
+      "source_sha256": "72c027b2ac6439b3163ce5cf33b8cadc1437266733a50a9bc7f8c5cd00718306",
+      "start": 6,
+      "subject": "A_P12",
+      "video": "A_42611117259039566-HEARING"
+    },
+    {
+      "end": 45,
+      "label": "A_LIE",
+      "source_sha256": "d14add53a9897c77b1bde4f5182feafa40a8e44c6a74d5c6a4d00dc1f1f4bf05",
+      "start": 20,
+      "subject": "A_P12",
+      "video": "A_042476524991019504-LIE"
+    },
+    {
+      "end": 51,
+      "label": "A_LUNCH1",
+      "source_sha256": "1bfdb90b6267e4f1359462750eb65bc15f27dfa0170c75fe0c7919bf6126db67",
+      "start": 1,
+      "subject": "A_P12",
+      "video": "A_5796656512680336-LUNCH"
+    },
+    {
+      "end": 70,
+      "label": "A_NEUTRAL",
+      "source_sha256": "999ffc590838d9f21917ed369044c54fdab1cecf67f82117e154ec66eef060f8",
+      "start": 3,
+      "subject": "A_P12",
+      "video": "A_0020713479043010796-NEUTRAL"
+    },
+    {
+      "end": 32,
+      "label": "A_RED",
+      "source_sha256": "895b5b9a1bb988bb904e31041aacc6ef5e6a67488f90769522233520de6622c8",
+      "start": 7,
+      "subject": "A_P12",
+      "video": "A_03048260576074524-RED"
+    }
+  ],
+  "fps": 30,
+  "image_size": [
+    640,
+    480
+  ],
+  "limitations": [
+    "one vocabulary, one signer pair and one arrangement",
+    "hard joins between independent recordings can introduce motion jumps",
+    "NOG people/capture conditions differ from the primary ASL performer",
+    "the two conditions intentionally share source footage",
+    "only source A00 edges at the adjacent target pair are shortened",
+    "replacement isolation requires model input history no longer than 5s; architecture-specific detection still needs verification"
+  ],
+  "nog_sampling": "nonoverlapping source crops with >=50% hand presence per crop; no interpolation",
+  "output_sha256": {
+    "control": "61ffe3043f0d0f827573a6bbdbf7338a06c0100b4b35d0f7fcf953716872db03",
+    "mixed": "d488891b4830bb386b5ac13648b597405ee1157eefcd2a78ec3888eb2c14b42b"
+  },
+  "preview_code_sha256": "84b56511e715ef8b4039c120cd7fbc7c0ae9f7cb510811db2b4a2cb004cef323",
+  "protocol_sha256": {
+    "recordings.csv": "2d159b373faa77fb2756594b6d158d30fe658f5a412a4a9d890e78372c1bd066",
+    "splits.json": "c82a0f970344e87de550d62af2472a019b5cf4fcb53cfeb2d7c55a2dd82d6a37"
+  },
+  "purpose": "validation pipeline example; not a performance estimate",
+  "replacement_slots": [
+    {
+      "end": 531,
+      "start": 477,
+      "unregistered_sign": "A_HONK"
+    },
+    {
+      "end": 1140,
+      "start": 1088,
+      "unregistered_sign": "A_PRETEND"
+    }
+  ],
+  "schema_version": 1,
+  "selection_code_sha256": "2367f741fdb6638200632fdca36d78406b4173caf446b4eb25fae2519f8cd6ef",
+  "selection_rule": "least-used target/distractor signs, then person-sign use; least-used recordings; seeded ties",
+  "settings": {
+    "adjacent_gap_s": 0.3,
+    "demo_subject": "A_P12",
+    "distractor_events": 2,
+    "min_nog_presence": 0.5,
+    "replacement_margin_s": 5.0,
+    "seconds": 60.0,
+    "seed": 0,
+    "stream_subject": "A_P21",
+    "ways": 5
+  },
+  "split": "val",
+  "stream_asl_subject": "A_P21",
+  "stream_subject_note": "Recording.subject is synthetic; NOG contributors are listed per part",
+  "streams": {
+    "control": [
+      {
+        "dataset": "ipn",
+        "end": 179,
+        "kind": "nog",
+        "part": 0,
+        "source_end": 2065,
+        "source_sha256": "00ad33b4d46b3727b4b9ee1af59ecf717cce1f8fc91daa01f2afdb4d0ba06179",
+        "source_start": 1886,
+        "start": 0,
+        "subject": "1CM42_11",
+        "video": "1CM42_11_R_#207"
+      },
+      {
+        "dataset": "asl",
+        "end": 240,
+        "kind": "target",
+        "part": 1,
+        "source_end": 61,
+        "source_sha256": "277c12e7f5233cb5554463ff853f3238e95f2fa13497b5179af9c9705fc63d26",
+        "source_start": 0,
+        "start": 179,
+        "subject": "A_P21",
+        "video": "A_10751424634632123-NEUTRAL"
+      },
+      {
+        "dataset": "ipn",
+        "end": 420,
+        "kind": "nog",
+        "part": 2,
+        "source_end": 1431,
+        "source_sha256": "e559b8f3c371ae12f30a4f3f9a14e66b8e29fe1f3812ca888b86eb93b980e876",
+        "source_start": 1251,
+        "start": 240,
+        "subject": "1CM42_11",
+        "video": "1CM42_11_R_#205"
+      },
+      {
+        "dataset": "ipn",
+        "end": 477,
+        "kind": "nog",
+        "part": 3,
+        "source_end": 2056,
+        "source_sha256": "20a53cc62bb518c9469744eb6d1b21943ef7e8ebe01b4d2164a94011e55f4424",
+        "source_start": 1999,
+        "start": 420,
+        "subject": "1CM42_4",
+        "video": "1CM42_4_R_#185"
+      },
+      {
+        "dataset": "ipn",
+        "end": 531,
+        "kind": "nog",
+        "part": 4,
+        "source_end": 503,
+        "source_sha256": "bdc89996a2629eaa57998e3eb72c23d290b9e92d04436f8035496155a8253140",
+        "source_start": 449,
+        "start": 477,
+        "subject": "1CM42_12",
+        "video": "1CM42_12_R_#158"
+      },
+      {
+        "dataset": "ipn",
+        "end": 711,
+        "kind": "nog",
+        "part": 5,
+        "source_end": 2031,
+        "source_sha256": "29f5fd3c3c27b9beff446c29a77b9742950e07195e7cba6d9afd217297dc176b",
+        "source_start": 1851,
+        "start": 531,
+        "subject": "1CM42_12",
+        "video": "1CM42_12_R_#159"
+      },
+      {
+        "dataset": "ipn",
+        "end": 768,
+        "kind": "nog",
+        "part": 6,
+        "source_end": 1636,
+        "source_sha256": "df773bd2a69b3e520e83e303ec75ac10c5e77387150db6007918c5daa3d2a427",
+        "source_start": 1579,
+        "start": 711,
+        "subject": "1CV12_16",
+        "video": "1CV12_16_R_#105"
+      },
+      {
+        "dataset": "asl",
+        "end": 816,
+        "kind": "target",
+        "part": 7,
+        "source_end": 48,
+        "source_sha256": "23c4dfba32f7cc76e688792dbdbfff29744c400c071c850628694b6590dfc56f",
+        "source_start": 0,
+        "start": 768,
+        "subject": "A_P21",
+        "video": "A_07736207797943306-LUNCH"
+      },
+      {
+        "dataset": "asl",
+        "end": 857,
+        "kind": "target",
+        "part": 8,
+        "source_end": 45,
+        "source_sha256": "e54df4a2d69b602d3cd0454fe92805f87084a7880ea2ecc91004128e3b9c80e1",
+        "source_start": 4,
+        "start": 816,
+        "subject": "A_P21",
+        "video": "A_484821099377305-HEARING"
+      },
+      {
+        "dataset": "ipn",
+        "end": 1037,
+        "kind": "nog",
+        "part": 9,
+        "source_end": 1602,
+        "source_sha256": "20a53cc62bb518c9469744eb6d1b21943ef7e8ebe01b4d2164a94011e55f4424",
+        "source_start": 1422,
+        "start": 857,
+        "subject": "1CM42_4",
+        "video": "1CM42_4_R_#185"
+      },
+      {
+        "dataset": "ipn",
+        "end": 1088,
+        "kind": "nog",
+        "part": 10,
+        "source_end": 3386,
+        "source_sha256": "bdc89996a2629eaa57998e3eb72c23d290b9e92d04436f8035496155a8253140",
+        "source_start": 3335,
+        "start": 1037,
+        "subject": "1CM42_12",
+        "video": "1CM42_12_R_#158"
+      },
+      {
+        "dataset": "ipn",
+        "end": 1140,
+        "kind": "nog",
+        "part": 11,
+        "source_end": 3005,
+        "source_sha256": "1e8451759db0cd5ebff9ffec74916dacc9e534fd806fde77a448ff1ab8ad73e5",
+        "source_start": 2953,
+        "start": 1088,
+        "subject": "4CM11_14",
+        "video": "4CM11_14_R_#23"
+      },
+      {
+        "dataset": "ipn",
+        "end": 1320,
+        "kind": "nog",
+        "part": 12,
+        "source_end": 1496,
+        "source_sha256": "b44f4b7fa912771a9149524d23679a4234b57e005edcd5724fe6cbf32ce7ce2e",
+        "source_start": 1316,
+        "start": 1140,
+        "subject": "1CV12_6",
+        "video": "1CV12_6_R_#80"
+      },
+      {
+        "dataset": "ipn",
+        "end": 1372,
+        "kind": "nog",
+        "part": 13,
+        "source_end": 3701,
+        "source_sha256": "29f5fd3c3c27b9beff446c29a77b9742950e07195e7cba6d9afd217297dc176b",
+        "source_start": 3649,
+        "start": 1320,
+        "subject": "1CM42_12",
+        "video": "1CM42_12_R_#159"
+      },
+      {
+        "dataset": "asl",
+        "end": 1441,
+        "kind": "target",
+        "part": 14,
+        "source_end": 69,
+        "source_sha256": "106478eb9211c1553afc9e1a14ce535c5516257c6a60afad06dd51a20029f219",
+        "source_start": 0,
+        "start": 1372,
+        "subject": "A_P21",
+        "video": "A_24154345802768873-LIE"
+      },
+      {
+        "dataset": "ipn",
+        "end": 1604,
+        "kind": "nog",
+        "part": 15,
+        "source_end": 2081,
+        "source_sha256": "d3414c352991121a71b4ae533890d14afca91d7c9b739ae27efbb66ec875f3ba",
+        "source_start": 1918,
+        "start": 1441,
+        "subject": "1CV12_6",
+        "video": "1CV12_6_R_#77"
+      },
+      {
+        "dataset": "asl",
+        "end": 1646,
+        "kind": "target",
+        "part": 16,
+        "source_end": 42,
+        "source_sha256": "e7e7deb9fe21dd84bcd19448765a5501acad50ff2b2bbdaa8fef77cafcee9d7f",
+        "source_start": 0,
+        "start": 1604,
+        "subject": "A_P21",
+        "video": "A_811594066024065-RED"
+      },
+      {
+        "dataset": "ipn",
+        "end": 1800,
+        "kind": "nog",
+        "part": 17,
+        "source_end": 3225,
+        "source_sha256": "836d938a7099ca3d2e4240cea68c2cfbe0c47546a44be9aa97754b083d32cc16",
+        "source_start": 3071,
+        "start": 1646,
+        "subject": "1CM42_32",
+        "video": "1CM42_32_R_#169"
+      }
+    ],
+    "mixed": [
+      {
+        "dataset": "ipn",
+        "end": 179,
+        "kind": "nog",
+        "part": 0,
+        "source_end": 2065,
+        "source_sha256": "00ad33b4d46b3727b4b9ee1af59ecf717cce1f8fc91daa01f2afdb4d0ba06179",
+        "source_start": 1886,
+        "start": 0,
+        "subject": "1CM42_11",
+        "video": "1CM42_11_R_#207"
+      },
+      {
+        "dataset": "asl",
+        "end": 240,
+        "kind": "target",
+        "part": 1,
+        "source_end": 61,
+        "source_sha256": "277c12e7f5233cb5554463ff853f3238e95f2fa13497b5179af9c9705fc63d26",
+        "source_start": 0,
+        "start": 179,
+        "subject": "A_P21",
+        "video": "A_10751424634632123-NEUTRAL"
+      },
+      {
+        "dataset": "ipn",
+        "end": 420,
+        "kind": "nog",
+        "part": 2,
+        "source_end": 1431,
+        "source_sha256": "e559b8f3c371ae12f30a4f3f9a14e66b8e29fe1f3812ca888b86eb93b980e876",
+        "source_start": 1251,
+        "start": 240,
+        "subject": "1CM42_11",
+        "video": "1CM42_11_R_#205"
+      },
+      {
+        "dataset": "ipn",
+        "end": 477,
+        "kind": "nog",
+        "part": 3,
+        "source_end": 2056,
+        "source_sha256": "20a53cc62bb518c9469744eb6d1b21943ef7e8ebe01b4d2164a94011e55f4424",
+        "source_start": 1999,
+        "start": 420,
+        "subject": "1CM42_4",
+        "video": "1CM42_4_R_#185"
+      },
+      {
+        "dataset": "asl",
+        "end": 531,
+        "kind": "distractor",
+        "part": 4,
+        "source_end": 54,
+        "source_sha256": "1518434b95a77d2dba7c66b00773186bc8ff0af14877cf714eef31c45d63543d",
+        "source_start": 0,
+        "start": 477,
+        "subject": "A_P21",
+        "video": "A_47769833546782636-HONK"
+      },
+      {
+        "dataset": "ipn",
+        "end": 711,
+        "kind": "nog",
+        "part": 5,
+        "source_end": 2031,
+        "source_sha256": "29f5fd3c3c27b9beff446c29a77b9742950e07195e7cba6d9afd217297dc176b",
+        "source_start": 1851,
+        "start": 531,
+        "subject": "1CM42_12",
+        "video": "1CM42_12_R_#159"
+      },
+      {
+        "dataset": "ipn",
+        "end": 768,
+        "kind": "nog",
+        "part": 6,
+        "source_end": 1636,
+        "source_sha256": "df773bd2a69b3e520e83e303ec75ac10c5e77387150db6007918c5daa3d2a427",
+        "source_start": 1579,
+        "start": 711,
+        "subject": "1CV12_16",
+        "video": "1CV12_16_R_#105"
+      },
+      {
+        "dataset": "asl",
+        "end": 816,
+        "kind": "target",
+        "part": 7,
+        "source_end": 48,
+        "source_sha256": "23c4dfba32f7cc76e688792dbdbfff29744c400c071c850628694b6590dfc56f",
+        "source_start": 0,
+        "start": 768,
+        "subject": "A_P21",
+        "video": "A_07736207797943306-LUNCH"
+      },
+      {
+        "dataset": "asl",
+        "end": 857,
+        "kind": "target",
+        "part": 8,
+        "source_end": 45,
+        "source_sha256": "e54df4a2d69b602d3cd0454fe92805f87084a7880ea2ecc91004128e3b9c80e1",
+        "source_start": 4,
+        "start": 816,
+        "subject": "A_P21",
+        "video": "A_484821099377305-HEARING"
+      },
+      {
+        "dataset": "ipn",
+        "end": 1037,
+        "kind": "nog",
+        "part": 9,
+        "source_end": 1602,
+        "source_sha256": "20a53cc62bb518c9469744eb6d1b21943ef7e8ebe01b4d2164a94011e55f4424",
+        "source_start": 1422,
+        "start": 857,
+        "subject": "1CM42_4",
+        "video": "1CM42_4_R_#185"
+      },
+      {
+        "dataset": "ipn",
+        "end": 1088,
+        "kind": "nog",
+        "part": 10,
+        "source_end": 3386,
+        "source_sha256": "bdc89996a2629eaa57998e3eb72c23d290b9e92d04436f8035496155a8253140",
+        "source_start": 3335,
+        "start": 1037,
+        "subject": "1CM42_12",
+        "video": "1CM42_12_R_#158"
+      },
+      {
+        "dataset": "asl",
+        "end": 1140,
+        "kind": "distractor",
+        "part": 11,
+        "source_end": 52,
+        "source_sha256": "5f6fb3a2b32d4950386773227d92eb5ee5b5721a4b9ee8d5d4570b752256f356",
+        "source_start": 0,
+        "start": 1088,
+        "subject": "A_P21",
+        "video": "A_6954933711083691-PRETEND"
+      },
+      {
+        "dataset": "ipn",
+        "end": 1320,
+        "kind": "nog",
+        "part": 12,
+        "source_end": 1496,
+        "source_sha256": "b44f4b7fa912771a9149524d23679a4234b57e005edcd5724fe6cbf32ce7ce2e",
+        "source_start": 1316,
+        "start": 1140,
+        "subject": "1CV12_6",
+        "video": "1CV12_6_R_#80"
+      },
+      {
+        "dataset": "ipn",
+        "end": 1372,
+        "kind": "nog",
+        "part": 13,
+        "source_end": 3701,
+        "source_sha256": "29f5fd3c3c27b9beff446c29a77b9742950e07195e7cba6d9afd217297dc176b",
+        "source_start": 3649,
+        "start": 1320,
+        "subject": "1CM42_12",
+        "video": "1CM42_12_R_#159"
+      },
+      {
+        "dataset": "asl",
+        "end": 1441,
+        "kind": "target",
+        "part": 14,
+        "source_end": 69,
+        "source_sha256": "106478eb9211c1553afc9e1a14ce535c5516257c6a60afad06dd51a20029f219",
+        "source_start": 0,
+        "start": 1372,
+        "subject": "A_P21",
+        "video": "A_24154345802768873-LIE"
+      },
+      {
+        "dataset": "ipn",
+        "end": 1604,
+        "kind": "nog",
+        "part": 15,
+        "source_end": 2081,
+        "source_sha256": "d3414c352991121a71b4ae533890d14afca91d7c9b739ae27efbb66ec875f3ba",
+        "source_start": 1918,
+        "start": 1441,
+        "subject": "1CV12_6",
+        "video": "1CV12_6_R_#77"
+      },
+      {
+        "dataset": "asl",
+        "end": 1646,
+        "kind": "target",
+        "part": 16,
+        "source_end": 42,
+        "source_sha256": "e7e7deb9fe21dd84bcd19448765a5501acad50ff2b2bbdaa8fef77cafcee9d7f",
+        "source_start": 0,
+        "start": 1604,
+        "subject": "A_P21",
+        "video": "A_811594066024065-RED"
+      },
+      {
+        "dataset": "ipn",
+        "end": 1800,
+        "kind": "nog",
+        "part": 17,
+        "source_end": 3225,
+        "source_sha256": "836d938a7099ca3d2e4240cea68c2cfbe0c47546a44be9aa97754b083d32cc16",
+        "source_start": 3071,
+        "start": 1646,
+        "subject": "1CM42_32",
+        "video": "1CM42_32_R_#169"
+      }
+    ]
+  },
+  "transform": "none; original normalized landmarks and missing-frame masks copied exactly",
+  "vocabulary": [
+    "A_HEARING",
+    "A_LIE",
+    "A_LUNCH1",
+    "A_NEUTRAL",
+    "A_RED"
+  ]
+}
