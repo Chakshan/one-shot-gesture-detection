@@ -10,7 +10,7 @@ between the two methods is about the method, not the inputs.
 Result (test subjects, threshold tuned on training subjects, shared presence rules of
 `gesture.evaluation`, scores calibrated by `gesture.calibration` with 4 references): precision
 0.83, recall 0.67, F1 0.745, 0.29 false positives per minute. Uncalibrated: 0.64 / 0.64 / 0.64 /
-0.78. The milestone's DTW reported 0.74 / 0.57 / 0.64 / 0.44.
+0.78.
 
 Design choices:
 

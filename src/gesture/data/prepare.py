@@ -1,17 +1,17 @@
 """Prepare the datasets: download and extract IPN HandS, convert every dataset into Recordings, verify.
 
 Run with ``uv run prepare-data``. Each step skips work already done, so rerunning is cheap; to
-rebuild after changing a conversion, delete that dataset's ``processed/`` directory. Zenodo, ASL and
-Jester have no download step: their landmarks are extracted from the videos separately (see
-`gesture.data.zenodo`, `gesture.data.asl`, `gesture.data.jester_extract`) and converted only if
+rebuild after changing a conversion, delete that dataset's ``processed/`` directory. Zenodo and ASL
+have no download step: their landmarks are extracted from the videos separately (see
+`gesture.data.zenodo_extract`, `gesture.data.asl_extract`) and converted only if
 ``data/<dataset>/extracted/`` exists.
 """
 
-from gesture.data import asl, ipn_hands, jester, zenodo
-from gesture.data.datasets import ASL, IPN, JESTER, ZENODO, Dataset
+from gesture.data import asl, ipn_hands, zenodo
+from gesture.data.datasets import ASL, IPN, ZENODO, Dataset
 from gesture.data.recording import list_videos, load_recording
 
-EXPECTED = {"ipn": (200, 50), "zenodo": (1701, 21), "asl": (27987, 51), "jester": (71893, 71893)}  # videos, subjects (ASL: P13 has no one-handed clip left; Jester: one subject per clip)
+EXPECTED = {"ipn": (200, 50), "zenodo": (1701, 21), "asl": (27987, 51)}  # videos, subjects (ASL: P13 has no one-handed clip left)
 
 
 def main() -> None:
@@ -24,7 +24,7 @@ def main() -> None:
     print("IPN: converting")
     ipn_hands.convert()
     verify(IPN)
-    for dataset, module in ((ZENODO, zenodo), (ASL, asl), (JESTER, jester)):
+    for dataset, module in ((ZENODO, zenodo), (ASL, asl)):
         if (dataset.data_dir / "extracted").exists():
             print(f"{dataset.name}: converting")
             module.convert()

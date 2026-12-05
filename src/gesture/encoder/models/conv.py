@@ -1,4 +1,4 @@
-"""Dilated residual 1D-conv encoder (the milestone's design).
+"""Dilated residual 1D-conv encoder (the Conv encoder of `docs/report.pdf`, Figure 1a).
 
 Every encoder architecture shares one contract: ``model(features [B, T, F], mask [B, T]) -> [B, D]``
 unit vectors, so sampler, losses, training loop and detector work with any of them.

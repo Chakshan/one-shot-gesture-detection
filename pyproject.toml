@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "One-shot detection of user-defined hand gestures in continuous webcam video"
 requires-python = ">=3.12"
 dependencies = [
+    "matplotlib>=3.11.2",
     "numpy>=2.0",
     "torch>=2.15.0",
 ]
@@ -15,7 +16,6 @@ prepare-data = "gesture.data.prepare:main"
 dev = [
     "dtw-python>=1.9.0",
     "ipykernel>=7.4.0",
-    "matplotlib>=3.11.2",
     "pytest>=8.0",
 ]
 

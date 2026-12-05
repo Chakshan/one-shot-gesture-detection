@@ -1,9 +1,10 @@
 """Convert our MediaPipe extraction of ASL Citizen's one-handed signs into Recordings.
 
-The extraction (MediaPipe Tasks HandLandmarker 1.2.3, a different MediaPipe from Zenodo's) lives
-under ``ASL.data_dir / "extracted"``: ``index.csv`` (one row per clip: ``video``, ``split``,
-``gloss``, ``participant``, ``sign_type``, ...) and ``<split>/<video>.npz`` holding ``hands``
-float32 ``[T, 2, 21, 3]`` (normalized x, y, z; a slot is NaN in all values when it has no hand),
+The extraction (`gesture.data.asl_extract`: MediaPipe Tasks HandLandmarker 1.2.3, a different
+MediaPipe from Zenodo's) lives under ``ASL.data_dir / "extracted"``: ``index.csv`` (one row per
+clip: ``video``, ``split``, ``gloss``, ``participant``, ``sign_type``, ...) and
+``<split>/<video>.npz`` holding ``hands`` float32 ``[T, 2, 21, 3]`` (normalized x, y, z; a slot is
+NaN in all values when it has no hand),
 ``handedness`` str ``[T, 2]`` (MediaPipe's "Left"/"Right", "" for an empty slot),
 ``timestamps_ms`` ``[T]``, ``image_width`` and ``image_height``. Each kept clip becomes one Recording:
 

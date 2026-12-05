@@ -17,7 +17,7 @@ since evaluation episodes have no background windows. Fuller scoring of checkpoi
 `gesture.encoder.evaluate`.
 
 Run ``uv run python -m gesture.encoder.train <run> --gestures <preset> [--seed N] [--background-weight 0]
-[--augment all] [--dataset-weights asl=0.65,jester=0.35] [--model dual_shape]`` (presets: `gesture.encoder.presets`; augmentations:
+[--augment all] [--dataset-weights asl=0.65,ipn=0.35] [--model dual_shape]`` (presets: `gesture.encoder.presets`; augmentations:
 `gesture.encoder.settings.AUGMENTATIONS`, applied to training episodes only; architectures:
 `gesture.encoder.models.ARCHITECTURES`, default ``conv``, each with its own input windows); output goes to ``runs/<run>/`` (``settings.json``, which
 also records the git commit and whether tracked files had uncommitted changes, ``metrics.csv``,
@@ -316,7 +316,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--augment", default="",
                         help=f"training augmentation: 'all' or a comma list of {list(AUGMENTATIONS)} (default: none)")
     parser.add_argument("--dataset-weights", default="", metavar="NAME=W,...",
-                        help="share of episodes per training dataset, e.g. asl=0.7,jester=0.3 (normalized; "
+                        help="share of episodes per training dataset, e.g. asl=0.7,ipn=0.3 (normalized; "
                              "default: proportional to each dataset's number of training gestures)")
     parser.add_argument("--weight-decay", type=float, default=TrainSettings.weight_decay)
     add_model_arguments(parser)
@@ -324,7 +324,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def parse_weights(spec: str) -> tuple[tuple[str, float], ...]:
-    """``"asl=0.7,jester=0.3"`` -> ``(("asl", 0.7), ("jester", 0.3))``; ``""`` -> ``()``."""
+    """``"asl=0.7,ipn=0.3"`` -> ``(("asl", 0.7), ("ipn", 0.3))``; ``""`` -> ``()``."""
     pairs = []
     for item in filter(None, spec.split(",")):
         name, _, weight = item.partition("=")

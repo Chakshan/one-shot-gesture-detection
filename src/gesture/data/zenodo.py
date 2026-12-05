@@ -4,9 +4,8 @@ The dataset (Porcu, Floris, Atzori; CC BY 4.0): 21 subjects x 27 classes x 3 rep
 clips, each 120 frames at 30 fps, 1920x1080, holding exactly one gesture whose first and last
 frame come from the dataset's timing CSV. Classes are in `gesture.data.datasets.ZENODO`.
 
-Landmarks were extracted on a separate machine (``scratchpad/zenodo_explore/scripts/extract_all.py``
-at the time; MediaPipe 0.10.14 legacy Hands, model complexity 1, detection and tracking
-confidence 0.5, up to 2 hands) into ``extracted/clips/class_CC/userUU_rK.npz`` plus
+Landmarks are extracted by `gesture.data.zenodo_extract` (MediaPipe 0.10.14 legacy Hands, model
+complexity 1, detection and tracking confidence 0.5, up to 2 hands) into ``extracted/clips/class_CC/userUU_rK.npz`` plus
 ``extracted/index.csv``, under ``ZENODO.data_dir``. Each clip becomes one Recording:
 
 - one hand per frame by `gesture.data.features.largest_hand` (a second skeleton is always the

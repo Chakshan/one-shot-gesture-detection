@@ -1,6 +1,6 @@
 """Detection evaluation shared by every detector (DTW baseline, learned encoder).
 
-Protocol (following the milestone so results are comparable):
+Protocol:
 
 - The registered gestures are the classes held out from encoder training (`EvalSettings.gestures`).
 - For each subject, each of their four videos in turn supplies the demonstrations (each video
@@ -52,7 +52,7 @@ class EvalSettings:
 
     Attributes:
         gestures: The registered gestures: the classes held out from encoder training.
-        score_stride: Score every this many frames (2 = 15 Hz, as in the milestone).
+        score_stride: Score every this many frames (2 = 15 Hz, as in `docs/report.pdf` Section 4.1).
         persistence_s: A gesture must stay matched this long before it fires.
         grace_s: A detection may come this long after the gesture's end and still count.
         min_demo_presence: Demos with a hand in fewer of their frames are rejected.

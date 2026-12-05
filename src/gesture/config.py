@@ -7,7 +7,6 @@ DATA_DIR = REPO_ROOT / "data"
 IPN_DIR = DATA_DIR / "ipn"  # each dataset keeps the same layout under its own folder
 ZENODO_DIR = DATA_DIR / "zenodo"
 ASL_DIR = DATA_DIR / "asl"
-JESTER_DIR = DATA_DIR / "jester"
 
 ASL_DETECTION_BENCHMARK = REPO_ROOT / "benchmarks" / "asl_detection"
 ASL_SOURCE_SPLITS = ASL_DETECTION_BENCHMARK / "source_splits"

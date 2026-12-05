@@ -1,4 +1,4 @@
-"""Episode losses (the milestone's Eq. 1 and 2), batched over episodes.
+"""Episode losses (Eq. 2 and 3 of the final report, `docs/report.pdf`), batched over episodes.
 
 Each episode is its own N-way task: queries and background windows are compared only with their
 own episode's prototypes. Pooling prototypes across the batch would be wrong for L_proto: a

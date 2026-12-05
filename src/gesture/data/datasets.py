@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from gesture.config import ASL_DIR, IPN_DIR, JESTER_DIR, ZENODO_DIR
+from gesture.config import ASL_DIR, IPN_DIR, ZENODO_DIR
 from gesture.data.recording import Source
 
 
@@ -81,35 +81,7 @@ ASL = Dataset(
     sources=("raw",),
 )
 
-JESTER_LABELS = (
-    "Swiping Left", "Swiping Right", "Swiping Down", "Swiping Up", "Pushing Hand Away", "Pulling Hand In",
-    "Sliding Two Fingers Left", "Sliding Two Fingers Right", "Sliding Two Fingers Down", "Sliding Two Fingers Up",
-    "Pushing Two Fingers Away", "Pulling Two Fingers In", "Rolling Hand Forward", "Rolling Hand Backward",
-    "Turning Hand Clockwise", "Turning Hand Counterclockwise", "Zooming In With Full Hand",
-    "Zooming Out With Full Hand", "Zooming In With Two Fingers", "Zooming Out With Two Fingers", "Thumb Up",
-    "Thumb Down", "Shaking Hand", "Stop Sign", "Drumming Fingers", "No gesture", "Doing other things")
-"""Jester's labels in the order of its ``labels.csv``."""
-
-
-def jester_code(label: str) -> str:
-    """Class code of a Jester label, e.g. ``"Thumb Up"`` -> ``"J_THUMB_UP"``."""
-    return "J_" + label.upper().replace(" ", "_")
-
-
-JESTER = Dataset(
-    "jester",
-    JESTER_DIR,
-    # The Jester dataset (Materzynska et al., ICCVW 2019; research use): 148,092 webcam clips of 27
-    # classes by 1,376 people, 12 fps, 100 px high. Directions are the subject's as seen in the
-    # unmirrored image. J00 is ours, like ASL's A00: the frames before the first and after the last
-    # frame with a hand. Which classes training may use is `gesture.encoder.presets` (``jester``).
-    {"J00": "Idle: before the first or after the last frame with a hand",
-     **{jester_code(label): label for label in JESTER_LABELS}},
-    background=None,
-    sources=("raw",),
-)
-
-DATASETS: dict[str, Dataset] = {d.name: d for d in (IPN, ZENODO, ASL, JESTER)}
+DATASETS: dict[str, Dataset] = {d.name: d for d in (IPN, ZENODO, ASL)}
 ALL_CODES: tuple[str, ...] = tuple(code for d in DATASETS.values() for code in d.classes)
 if len(set(ALL_CODES)) != len(ALL_CODES):
     raise RuntimeError("class codes must be unique across datasets")

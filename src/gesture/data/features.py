@@ -22,8 +22,8 @@ it, and the corrected source still carries MediaPipe's uncorrected z.
     [42]    size change: log(hand size / reference hand size), clipped to +-`MAX_LOG_SIZE_CHANGE`.
     [43]    presence: 1 if the frame has a hand, else 0. All other features are 0 in such frames.
 
-The reference frame is the first frame of the window that has a hand (the milestone said "the
-window's first frame", which may have no hand). A window with no hand at all is all zeros.
+The reference frame is the first frame of the window that has a hand (not simply the first
+frame, which may have no hand). A window with no hand at all is all zeros.
 
 `frame_windows` is the streaming variant for causal models: the last N native frames, not
 resampled, with the movement and size columns measured frame to frame (velocity) instead of

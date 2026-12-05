@@ -273,13 +273,13 @@ def test_dataset_weights_are_checked():
     with pytest.raises(ValueError, match="positive"):
         EncoderSettings(train_gestures=("C1F", "C2F"), dataset_weights=(("ipn", 0.0),))
     from gesture.encoder.presets import gestures
-    s = EncoderSettings(train_gestures=gestures("asl_train+jester"), dataset_weights=(("asl", 0.7), ("jester", 0.3)))
-    assert dict(s.dataset_weights) == {"asl": 0.7, "jester": 0.3}
+    s = EncoderSettings(train_gestures=gestures("asl_train+ipn12"), dataset_weights=(("asl", 0.7), ("ipn", 0.3)))
+    assert dict(s.dataset_weights) == {"asl": 0.7, "ipn": 0.3}
 
 
 def test_parse_weights():
     from gesture.encoder.train import parse_weights
-    assert parse_weights("asl=0.7, jester=0.3") == (("asl", 0.7), ("jester", 0.3))
+    assert parse_weights("asl=0.7, ipn=0.3") == (("asl", 0.7), ("ipn", 0.3))
     assert parse_weights("") == ()
     with pytest.raises(ValueError, match="NAME=WEIGHT"):
         parse_weights("asl")
@@ -288,6 +288,6 @@ def test_parse_weights():
 def test_evaluation_sets_drop_dataset_weights():
     from gesture.encoder.eval_sets import EvalSet, episode_settings
     from gesture.encoder.presets import gestures
-    run = EncoderSettings(train_gestures=gestures("asl_train+jester"), dataset_weights=(("asl", 0.7), ("jester", 0.3)))
+    run = EncoderSettings(train_gestures=gestures("asl_train+ipn12"), dataset_weights=(("asl", 0.7), ("ipn", 0.3)))
     zenodo = EvalSet("transfer/zenodo/5way", "zenodo", ("Z_U01",), ("Z01", "Z02", "Z03", "Z04", "Z05"), 5)
     assert episode_settings(zenodo, run).dataset_weights == ()  # used to fail: zenodo has no weight

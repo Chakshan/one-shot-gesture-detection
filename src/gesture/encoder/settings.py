@@ -44,8 +44,8 @@ class EncoderSettings:
         dataset_weights: Share of training episodes drawn from each training dataset, as
             ``((name, weight), ...)`` normalized to sum 1; every dataset of ``train_gestures`` must be
             named. Empty (the default): proportional to each dataset's number of training gestures
-            (`gesture.encoder.sampler.MixedSampler`), which gives ASL's 802 signs 98% of the episodes
-            next to Jester's 17 classes. Weights of datasets not in ``train_gestures`` are ignored.
+            (`gesture.encoder.sampler.MixedSampler`), which gives ASL's 802 signs 98.5% of the episodes
+            next to IPN's 12 gestures. Weights of datasets not in ``train_gestures`` are ignored.
         position: Append the wrist's image position to every frame (`gesture.data.features`).
         asl_trim: Cut ASL sign segments to the frames within this many hand sizes of the wrist's
             highest point (`gesture.data.asl.trim_sign`), for training and every evaluation set

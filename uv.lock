@@ -450,6 +450,7 @@ name = "gesture"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "matplotlib" },
     { name = "numpy" },
     { name = "torch" },
 ]
@@ -458,12 +459,12 @@ dependencies = [
 dev = [
     { name = "dtw-python" },
     { name = "ipykernel" },
-    { name = "matplotlib" },
     { name = "pytest" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "torch", specifier = ">=2.15.0" },
 ]
@@ -472,7 +473,6 @@ requires-dist = [
 dev = [
     { name = "dtw-python", specifier = ">=1.9.0" },
     { name = "ipykernel", specifier = ">=7.4.0" },
-    { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "pytest", specifier = ">=8.0" },
 ]
 
